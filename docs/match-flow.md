@@ -37,7 +37,7 @@ flowchart TB
 | Captain coinflip | The winner chooses a side: 🔶 Hidden King or 🔷 Archmother. The Hidden King is always Pick 1 (team 1) and bans and picks first. (Scrims keep Bebot's two-captain coinflip.) | 20 s, then a random side |
 | Team check | Both captains look over the teams on the board, swap players with **Swap players** if they like, then each press **Teams ready**. The hero draft starts once both have. A swap that goes through means both confirm again, with the full time | 90 s (`champion_draft.team_confirm_seconds`), restarted by a swap. When time's up the teams stand as they are and the draft starts |
 | Player swap | From the coinflip until the game starts (the team check is the place for it), a captain can press **Swap players** to offer one of their players for one of the other team's. Captains stay put. The other captain accepts and the two change teams and voice channels, or declines | 60 s to answer, then it lapses. One offer at a time |
-| Champion draft | The mode's ban and pick order, from the team the coinflip put first. 🎲 Random takes a champion on purpose | 40 s for each ban or pick, the clock starting again after each one, so a team with two in a row gets 40 s for each. A timeout takes a random champion, for bans too |
+| Champion draft | The mode's ban and pick order, from the team the coinflip put first. Each team's bans and picks are made by its captain, or by the teammate the captain handed them to ([Hero draft captains](#hero-draft-captains)). 🎲 Random takes a champion on purpose | 40 s for each ban or pick, the clock starting again after each one, so a team with two in a row gets 40 s for each. A timeout takes a random champion, for bans too |
 | Draft summary | Named like "Crimson Wolf", with a GIF from `presets/draft_gifs.json` and GLHF, above the lobby code prompt | |
 | Lobby | deadlock-api's bot always creates the custom lobby; its code is posted and a captain presses Start match. Only if that fails is a random captain asked to create one and enter its code, with the settings checklist ([Lobbies](integrations.md#lobbies)) | No lobby in 3 min counts as a failure. Then 3 min for the host, then the other captain, then cancel |
 | Report | Press the team that won, then enter the Deadlock match ID (required, and recorded on the match), and optionally the screenshot, MVP and key players. The report ends the game for its players: the team voices empty into the Waiting Room and everyone can queue again, however the result is then settled. With [score OCR](integrations.md#score-ocr) on, a screenshot is read | 3 h without a report goes to staff |
@@ -47,6 +47,33 @@ flowchart TB
 A match's text channel is open to the PUG role (set with `/setup pug_role`; everyone, without
 one): they can read it and post in it, as its players and staff do. They can see who is in the
 team voices, but not join them unless Open match voice is on.
+
+## Hero draft captains
+
+With **Hero draft captains** on ([runtime settings](admin.md#runtime-settings)), a team's heroes
+don't have to be drafted by its captain. The setting is read when a match's player draft ends.
+
+- **Asking.** From the coinflip until the hero draft starts, anyone on a team can press **Ask to
+  draft heroes** on the board. The board lists who has asked; it's not first come, first served.
+- **The captain decides.** The captain presses **Hero draft (captains)** for a private card: approve
+  one of the teammates who asked, or **Keep it myself**. Everyone else who asked is declined, and
+  can't ask again that match. Until the hero draft starts the captain can switch to someone else
+  who asked, or **Take it back**. Once it starts, it's locked, and anyone still waiting stays a
+  player.
+- **One person drafts.** From then on the approved teammate makes every one of the team's bans
+  and picks, and the captain can't. The board marks them 🎯 and calls them for each turn. A missed
+  turn still takes a random hero. The captain keeps everything else: the team check, swaps, the
+  lobby, Start match and the report.
+- **Leaving the team.** If the hero captain is swapped to the other team or subs out, the captain
+  drafts heroes again. A sub never takes over the hero draft.
+
+**Hero preferences.** Everyone on a team can press **Heroes** on the board, from the coinflip to
+the end of the hero draft, for a private card: set up to three heroes you'd like to play, ranked,
+and see your own team's. Choosing a hero already on your list moves it; a fourth pushes the last
+off. Nobody outside the team sees them, and the board never shows them. Whoever drafts heroes also
+gets a DM with the team's list, sent a few seconds after a change so a burst of changes is one DM;
+heroes already banned or picked are struck through. With DMs closed, the Heroes card shows the
+same. The drafter still decides every ban and pick.
 
 ## Team voice pool
 
