@@ -32,6 +32,7 @@ from league.services.boards import (
     PlayerLine,
     SubLine,
     SwapLine,
+    acting_line,
 )
 from league.services.subs import OfferInfo
 
@@ -108,6 +109,16 @@ def _team(state: BoardState, team: str) -> list[PlayerLine]:
     return sorted(lines, key=lambda line: not line.is_captain)
 
 
+HERO_DRAFTER_EMOJI = "🎯"
+
+
+def _mark(line: PlayerLine) -> str:
+    """The crown for the captain, the target for the teammate drafting heroes in their place."""
+    if line.is_captain:
+        return "👑 "
+    return f"{HERO_DRAFTER_EMOJI} " if line.is_hero_drafter else ""
+
+
 def _team_heading(state: BoardState, team: str, lines: list[PlayerLine]) -> str:
     average = sum(line.rating for line in lines) // len(lines)
     side = ""
@@ -125,9 +136,7 @@ def _team_block(state: BoardState, team: str) -> str:
     lines = _team(state, team)
     if not lines:
         return f"**{state.team_name(team)}**\n-"
-    rows = [
-        f"{'👑 ' if line.is_captain else ''}{line.name} ({line.rating_label})" for line in lines
-    ]
+    rows = [f"{_mark(line)}{line.name} ({line.rating_label})" for line in lines]
     return f"{_team_heading(state, team, lines)}\n" + "\n".join(rows)
 
 
@@ -136,7 +145,7 @@ def _team_line(state: BoardState, team: str) -> str:
     lines = _team(state, team)
     if not lines:
         return f"**{state.team_name(team)}**"
-    names = ", ".join(f"{'👑 ' if line.is_captain else ''}{line.name}" for line in lines)
+    names = ", ".join(f"{_mark(line)}{line.name}" for line in lines)
     return f"{_team_heading(state, team, lines)}: {names}"
 
 
@@ -271,6 +280,37 @@ def _team_confirm(state: BoardState, box: Container[Any]) -> None:
             )
         )
     )
+    _hero_section(state, box)
+
+
+def _hero_section(state: BoardState, box: Container[Any]) -> None:
+    """From the coinflip until the hero draft starts: who drafts heroes for each team, and who
+    has asked to. The captain answers privately (Hero draft). Nobody's preferences show here."""
+    if not state.hero_draft or state.is_scrim:
+        return
+    rows = []
+    for team in ("A", "B"):
+        drafter = acting_line(state.players, team, "pick")
+        if drafter is None:
+            continue
+        who = f"**{drafter.name}**" + (" (captain)" if drafter.is_captain else "")
+        asking = state.hero_asking.get(team, ())
+        asked = f" · asked: {', '.join(asking)}" if asking else ""
+        rows.append(f"{state.team_name(team)}: {who}{asked}")
+    box.add_item(
+        TextDisplay(
+            f"{HERO_DRAFTER_EMOJI} **Hero draft**\n"
+            + "\n".join(rows)
+            + "\n-# Anyone can ask to ban and pick their team's heroes; the captain picks one "
+            "or keeps it. **Heroes** below sets the three you'd like to play, privately."
+        )
+    )
+    box.add_item(
+        ActionRow(
+            RouteButton("hero_request", state.match_id, label="Ask to draft heroes"),
+            RouteButton("hero_decide", state.match_id, label="Hero draft (captains)"),
+        )
+    )
 
 
 def _player_draft(state: BoardState, box: Container[Any]) -> None:
@@ -341,6 +381,7 @@ def _coinflip(state: BoardState, box: Container[Any]) -> None:
         lines.append(f"{state.captains.get(loser, 'Their captain')}, choose your preference:")
     box.add_item(TextDisplay("\n".join(lines)))
     box.add_item(coin_buttons("coin_choice", state.match_id, state.coinflip_options))
+    _hero_section(state, box)
 
 
 def _next_up(state: BoardState) -> str:
@@ -425,8 +466,9 @@ def _captains_block(state: BoardState, *, final: bool) -> list[str]:
     rows = [f"{style.CAPTAIN_EMOJI} **Captains**"]
     for team in state.side_order:
         emoji = style.side_emoji(state.side_of(team))
-        captain = _captain_line(state, team)
-        name = captain.name if captain else "-"
+        # Whoever bans and picks the team's heroes: the captain, or the teammate they chose.
+        captain = acting_line(state.players, team, "pick")
+        name = f"{_mark(captain)}{captain.name}".removeprefix("👑 ") if captain else "-"
         if not final and team == state.acting_team and captain is not None:
             # Bebot's "@Pike ban a hero!". Board mentions never ping, but they stand out.
             timer = "" if state.on_hold else style.countdown(state.deadline_at)
@@ -465,7 +507,7 @@ def _draft_teams(state: BoardState) -> str:
         if not lines:
             continue
         side = state.side_of(team)
-        names = ", ".join(f"{'👑 ' if line.is_captain else ''}{line.name}" for line in lines)
+        names = ", ".join(f"{_mark(line)}{line.name}" for line in lines)
         blocks.append(f"{style.side_emoji(side)} **{state.team_name(team)}**: {names}")
     return "\n".join(blocks)
 
@@ -945,6 +987,9 @@ def _board_view(state: BoardState, *, compact: bool) -> LayoutView | None:
         footer.append(RouteButton("sub_open", state.match_id, label="Request a sub"))
     if state.can_swap and state.swap is None and not state.on_hold:
         footer.append(RouteButton("swap_open", state.match_id, label="Swap players"))
+    if state.hero_draft and not state.is_scrim:
+        # One button that never changes through the hero draft, so the grid never moves for it.
+        footer.append(RouteButton("heroes_open", state.match_id, label="Heroes"))
     if footer:
         box.add_item(ActionRow(*footer))
     view = LayoutView(timeout=None)
