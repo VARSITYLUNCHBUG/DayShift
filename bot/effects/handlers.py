@@ -671,6 +671,21 @@ async def ping(env: Env) -> None:
     )
 
 
+@effect("hero_digest")
+async def hero_digest(env: Env) -> None:
+    """A team's hero preferences, privately, to whoever drafts its heroes. Read when it's sent,
+    so a burst of changes is one DM with the latest. Closed DMs drop it: the board's Heroes
+    button shows the same."""
+    from league.services import hero_draft
+
+    note = await db(hero_draft.digest, env.match_id, str(env.effect.payload["team"]))
+    if note is None:
+        raise Skip("Nobody on the team has set heroes, or the hero draft is over.")
+    view = render_text_dm(env.match_id, note.heading, note.text)
+    if not await env.gateway.send_dm(note.discord_user_id, view):
+        raise Skip("DMs are closed.")
+
+
 @effect("dm_player")
 async def dm_player(env: Env) -> None:
     """A note for one player only. It never goes to a channel: if their DMs are closed, it's
