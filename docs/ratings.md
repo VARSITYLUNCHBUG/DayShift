@@ -189,13 +189,15 @@ deadlock-api has seen. To start again, cancel the cutover and set a new deadline
 
 ## Leaderboard
 
-`#leaderboard` shows everyone in the league as images, highest first: rank, rating (points during
-the interim), wins and losses, and win rate. Everyone in the league means anyone with a rating this
+`#leaderboard` shows everyone in the league as images, lowest first, so the channel's last
+message holds the top players with #1 at its very bottom: rank, rating (points during the
+interim), wins and losses, and win rate. Everyone in the league means anyone with a rating this
 season, a NeatQueue import or any match here, so a player who hasn't played yet is listed at the
 start rating; an admin login that never joined isn't.
 
 Each image holds up to ten players, and players are shared out evenly, so 23 players are three
-images of 8, 8 and 7. Every image is the same size. The bot redraws them after every result,
+images of 7, 8 and 8, posted in that order with the top eight last. Every image is the same size,
+and a short one leaves its empty rows at the top so the rows run on from the image above. The bot redraws them after every result,
 correction and rating change, and every hour, editing its messages in place: posting more if the
 league grows and deleting any it no longer needs.
 
