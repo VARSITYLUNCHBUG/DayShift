@@ -65,9 +65,10 @@ class Season(models.Model):
         return row.rating, row.games
 
     def strength_of(self, player_id: int) -> int:
-        """What captain tie-breaks, first pick and auto-picks compare: mu, in thousandths. The
-        shown rating is deliberately conservative, so a strong player still in placement would
-        otherwise look weak."""
+        """What captain tie-breaks and auto-picks compare: mu, in thousandths. The shown rating
+        is deliberately conservative, so a strong player still in placement would otherwise look
+        weak. First pick compares the shown rating instead (`rating_of`): it is promised to
+        players in terms of the rating they can see."""
         row = self.ratings.filter(player_id=player_id).first()
         if row is not None:
             return int(row.mu * 1000)
