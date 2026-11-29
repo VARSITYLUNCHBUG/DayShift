@@ -41,6 +41,8 @@ EXEMPT: dict[str, str] = {
     "league.prioentry": _RUNTIME,
     "league.match": _PLAYED,
     "league.matchparticipant": _PLAYED,
+    "league.herowish": _PLAYED,
+    "league.herocaptainrequest": _PLAYED,
     "league.matchresource": _PLAYED,
     # Each names a real Discord channel, which the bot makes the first time a match needs one.
     "league.voicechannelslot": _PLAYED,

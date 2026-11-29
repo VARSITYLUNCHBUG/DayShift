@@ -2,6 +2,7 @@ from league.models.alerts import StaffAlert
 from league.models.api import ApiMatchCheck
 from league.models.champions import Champion
 from league.models.community import Community, RuntimeSettings, VoiceChannelSlot
+from league.models.hero_draft import HeroCaptainRequest
 from league.models.interim import InterimPointsChange, InterimRating
 from league.models.matches import (
     CaptainVote,
@@ -25,6 +26,7 @@ from league.models.results import MatchResult, ResultSubmission
 from league.models.scoreboards import MatchAward, PlayerAlias, PlayerMatchStat, ScoreboardRead
 from league.models.subs import SubOffer, SubRequest
 from league.models.swaps import PlayerSwap
+from league.models.web import HeroWish
 
 __all__ = [
     "ApiMatchCheck",
@@ -38,6 +40,8 @@ __all__ = [
     "DraftAction",
     "DraftModeVersion",
     "EarlyLeave",
+    "HeroCaptainRequest",
+    "HeroWish",
     "InterimPointsChange",
     "InterimRating",
     "Match",

@@ -701,6 +701,10 @@ def swap_player(match: Match, leaving: MatchParticipant, in_player: Player, *, r
         community, "grant_access", {"discord_user_id": in_player.discord_user_id}, match=match
     )
     _gather(match, in_player, sub=True)
+    from league.services import hero_draft
+
+    # A sub never inherits a hero captaincy: the team's captain drafts heroes again.
+    hero_draft.players_moved(match, [leaving.player_id])
     render_board(match)
     render_queue(community)
 
