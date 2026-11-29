@@ -247,6 +247,7 @@ class RuntimeSettingsForm(forms.ModelForm):
             "queue_warn_minutes",
             "auto_captain",
             "keep_captains_on_timeout",
+            "hero_captains",
             "open_match_voice",
             "match_channel_close_minutes",
             "match_chat_slowmode_seconds",

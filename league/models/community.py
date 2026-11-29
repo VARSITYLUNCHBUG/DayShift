@@ -125,6 +125,13 @@ class RuntimeSettings(models.Model):
         default=False,
         help_text="Let anyone in the server join a match's voice channels, not only its players.",
     )
+    hero_captains = models.BooleanField(
+        default=False,
+        help_text="Hero draft captains: after the player draft, teammates can ask to draft "
+        "heroes, and the captain picks one of them or keeps it. Players also send up to three "
+        "ranked hero preferences, which go privately to whoever drafts. Read when a match's "
+        "player draft ends, so a change applies from the next match. Scrims are unaffected.",
+    )
     match_channel_close_minutes = models.PositiveSmallIntegerField(
         default=3, help_text="Minutes a match's text channel stays open after the match ends."
     )
