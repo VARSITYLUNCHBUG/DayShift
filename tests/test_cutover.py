@@ -468,6 +468,28 @@ def test_players_are_shared_out_as_evenly_as_ten_an_image_allows(
     assert [row for part in parts for row in part] == rows  # Everyone, in order, once.
 
 
+def test_the_channel_posts_the_lowest_first_and_the_top_players_last() -> None:
+    """The channel opens on its newest message, so that one holds the top players, and #1 is
+    at the very bottom of it."""
+    from bot.renderers.leaderboard_image import PER_IMAGE, posting_order, slots
+
+    rows = [leaderboards.Row(i, i, f"P{i}", 2000 - i, 1, 1) for i in range(1, 24)]
+    groups = posting_order(rows)
+    assert [[row.rank for row in group] for group in groups] == [
+        list(range(17, 24)),
+        list(range(9, 17)),
+        list(range(1, 9)),
+    ]
+    top = slots(groups[-1])
+    assert len(top) == PER_IMAGE and top[-1] is not None and top[-1].rank == 1
+    # A short image leaves its spare rows at the top, so the rows run on from the one above.
+    lowest = slots(groups[0])
+    assert lowest[: PER_IMAGE - 7] == [None] * (PER_IMAGE - 7)
+    assert [row.rank for row in lowest if row is not None] == list(range(23, 16, -1))
+    out = pages(rows, "Rating", "Season 1", timezone.now())
+    assert "Lowest first" in page_text(out[-1][0])
+
+
 def test_an_empty_leaderboard_is_still_one_image() -> None:
     ((_view, (name, png)),) = pages([], "Rating", "Season 1", timezone.now())
     assert name == "leaderboard-1.png" and _png_size(png) == (2200, 1320)

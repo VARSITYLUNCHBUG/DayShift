@@ -597,7 +597,8 @@ def _unchanged(message_id: int, key: str) -> bool:
 
 @effect("render_leaderboard")
 async def render_leaderboard_effect(env: Env) -> None:
-    """Every player, highest first, ten to an image and one image to a message. Edits the
+    """Every player, ten to an image and one image to a message, lowest first so the last
+    message (the one the channel opens on) holds the top players, #1 at its bottom. Edits the
     messages already there whose page changed (their image replaced in place), posts any more it
     needs and deletes any it no longer does. Runs after each result and every hour (the bot's
     leaderboard loop)."""
@@ -608,7 +609,7 @@ async def render_leaderboard_effect(env: Env) -> None:
     channel_id, message_ids = data.channel_id, data.message_ids
     if not channel_id:
         raise Skip("Leaderboard channel isn't set up.")
-    groups = leaderboard_image.split(data.rows)
+    groups = leaderboard_image.posting_order(data.rows)
     moment = now()
     kept: list[int] = []
     for index, group in enumerate(groups):
