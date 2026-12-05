@@ -37,6 +37,16 @@ describe("validActions", () => {
     expect(actions(m)).toEqual(["checkin", "request_sub", "void"]);
   });
 
+  it("offers the hero draft actions only when the match has hero draft captains", () => {
+    const off = match("team_confirm", { turn: { action: "teams_ready", player_ids: [1, 7] } });
+    expect(actions(off)).not.toContain("hero_request");
+    const on = match("team_confirm", { hero_draft: true, turn: { action: "teams_ready", player_ids: [1, 7] } });
+    const choices = validActions(on);
+    expect(actions(on)).toEqual(expect.arrayContaining(["hero_request", "hero_decide", "wish"]));
+    expect(choices.find((c) => c.action === "hero_request")?.actors).not.toContain(1); // Not the captain.
+    expect(argsFor("wish", on, 2)).toEqual({ heroes: ["haze", "seven", "infernus"] });
+  });
+
   it("offers swaps between the draft and the game, and the answer once one is pending", () => {
     expect(actions(match("coinflip", { turn: { action: "coinflip", team: "A", player_ids: [1] } }))).toEqual([
       "coinflip",
