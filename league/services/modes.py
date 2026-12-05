@@ -12,7 +12,7 @@ from django.db import transaction
 from django.db.models import Max
 
 from league.domain.engine import dry_run
-from league.domain.mode_schema import parse_mode
+from league.domain.mode_schema import DraftMode, ModeValidationError, parse_mode
 from league.models import Champion, Community, DraftModeVersion
 
 
@@ -32,12 +32,14 @@ def validate_body(body: object) -> None:
 
 @transaction.atomic
 def publish(body: dict[str, object], created_by: Any = None) -> DraftModeVersion:
-    """Validate and store a mode. Publishing identical content returns the existing version."""
+    """Validate and store a mode. Publishing what the latest version already says returns it:
+    the same settings count as the same, however the body spells them (the admin form writes
+    every default out, a preset file leaves them unsaid)."""
     mode = parse_mode(body)
     dry_run(mode, _enabled_pool())
     digest = content_hash(body)
     latest = DraftModeVersion.objects.filter(slug=mode.slug).order_by("-version").first()
-    if latest is not None and latest.content_hash == digest:
+    if latest is not None and (latest.content_hash == digest or _same(latest.body, mode)):
         return latest
     highest = DraftModeVersion.objects.filter(slug=mode.slug).aggregate(v=Max("version"))["v"] or 0
     return DraftModeVersion.objects.create(
@@ -48,6 +50,16 @@ def publish(body: dict[str, object], created_by: Any = None) -> DraftModeVersion
         content_hash=digest,
         created_by=created_by,
     )
+
+
+def _same(stored: object, mode: DraftMode) -> bool:
+    """Whether a stored body sets exactly this mode. Retired settings don't count."""
+    try:
+        old = parse_mode(stored)
+    except ModeValidationError:
+        return False
+    keep = {"captains": {"checkin_seconds"}}
+    return old.model_dump(exclude=keep) == mode.model_dump(exclude=keep)
 
 
 def load_yaml(path: Path) -> dict[str, object]:

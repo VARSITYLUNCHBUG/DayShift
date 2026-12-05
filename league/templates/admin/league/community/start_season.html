@@ -20,12 +20,17 @@
   <input type="hidden" name="{{ action_checkbox_name }}" value="{{ community.pk|unlocalize }}">
   <input type="hidden" name="action" value="start_next_season">
   <input type="hidden" name="confirm" value="yes">
+  <p>The new season's rating settings, filled in with the defaults. Change only what you mean to:
+  they're fixed once the season rates its first match.</p>
+  {{ form.non_field_errors }}
   <fieldset class="module aligned">
+    {% for field in form %}
     <div class="form-row">
-      {{ form.params.errors }}
-      <div class="flex-container">{{ form.params.label_tag }} {{ form.params }}</div>
-      <div class="help">{{ form.params.help_text }}</div>
+      {{ field.errors }}
+      <div class="flex-container">{{ field.label_tag }} {{ field }}</div>
+      <div class="help">{{ field.help_text }}</div>
     </div>
+    {% endfor %}
   </fieldset>
   <div class="submit-row">
     <input type="submit" class="default" value="Start the next season">
