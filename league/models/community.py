@@ -126,6 +126,7 @@ class RuntimeSettings(models.Model):
         help_text="Let anyone in the server join a match's voice channels, not only its players.",
     )
     hero_captains = models.BooleanField(
+        "Hero draft captains",
         default=False,
         help_text="Hero draft captains: after the player draft, teammates can ask to draft "
         "heroes, and the captain picks one of them or keeps it. Players also send up to three "
