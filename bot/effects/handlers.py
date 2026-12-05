@@ -671,6 +671,38 @@ async def ping(env: Env) -> None:
     )
 
 
+@effect("cutover_fetch")
+async def cutover_fetch(env: Env) -> None:
+    """A rating cutover's public match stats from deadlock-api, a batch of accounts at a time,
+    until every linked player has an answer. A rate limit is waited out, not counted as a
+    failure; a batch that keeps failing is given up on, and those players start at the default.
+    Re-run safely: only accounts still waiting are asked for."""
+    from league.services import cutover
+
+    cutover_id = int(env.effect.payload["cutover_id"])
+    while True:
+        batch = await db(cutover.pending_accounts, cutover_id, deadlock_api.HERO_STATS_BATCH)
+        if batch is None:
+            raise Skip("The cutover isn't fetching stats any more.")
+        accounts, since = batch
+        if not accounts:
+            return
+        try:
+            found = await asyncio.to_thread(deadlock_api.player_hero_stats, accounts, since)
+        except deadlock_api.ApiError as exc:
+            if exc.status == 403:  # Every account in the batch hides its stats.
+                await db(cutover.record_hidden, cutover_id, accounts)
+                continue
+            if exc.rate_limited:
+                raise Later(exc.retry_after or deadlock_api.DEFAULT_WAIT_SECONDS, str(exc)) from exc
+            attempts = env.effect.attempts + 1
+            if attempts >= cutover.MAX_FETCH_ATTEMPTS:
+                await db(cutover.record_failure, cutover_id, accounts, attempts)
+                continue
+            raise
+        await db(cutover.record_stats, cutover_id, accounts, found)
+
+
 @effect("hero_digest")
 async def hero_digest(env: Env) -> None:
     """A team's hero preferences, privately, to whoever drafts its heroes. Read when it's sent,
