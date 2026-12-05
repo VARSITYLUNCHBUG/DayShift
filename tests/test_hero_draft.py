@@ -318,6 +318,16 @@ def test_the_cards_fit_and_route(flip: Match) -> None:
     assert str(view).count("wish_pick") == 3 * 2  # Three ranks, the roster in two selects.
 
 
+def test_the_heroes_card_names_the_drafter_in_good_grammar(flip: Match) -> None:
+    alex, bo = teammates(flip, "A")[:2]
+    hero_draft.request(flip.pk, alex)
+    hero_draft.decide(flip.pk, captain(flip, "A"), alex.pk)
+    own = str(render_heroes(hero_draft.team_view(flip.pk, alex), alex.pk).to_components())
+    assert "You draft heroes for your team and see everyone's" in own
+    other = str(render_heroes(hero_draft.team_view(flip.pk, bo), bo.pk).to_components())
+    assert f"**{alex.display_name}** drafts heroes for your team and sees everyone's" in other
+
+
 def test_the_board_names_the_hero_captain_through_the_draft(flip: Match) -> None:
     alex = teammates(flip, "A")[0]
     hero_draft.request(flip.pk, alex)
