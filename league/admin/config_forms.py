@@ -82,6 +82,11 @@ MODE_FIELDS: dict[tuple[str, str], forms.Field] = {
         "Refill seconds", "How long missed spots are offered to the queue before cancelling."
     ),
     ("captains", "vote_seconds"): _seconds("Captain vote seconds"),
+    ("captains", "checkin_seconds"): _seconds(
+        "Captain check-in seconds",
+        "Each captain's time to press I'm here. What happens when it runs out is the Keep "
+        "captains after check-in timeout runtime setting.",
+    ),
     ("captains", "min_games"): _whole(
         "Captain minimum matches", 0, 500, "Completed matches here before a player can captain."
     ),
@@ -142,7 +147,7 @@ MODE_FIELDS: dict[tuple[str, str], forms.Field] = {
     ("subs", "max_wait_seconds"): _seconds("Most seconds to wait for a sub"),
 }
 # Settings a mode no longer uses: still accepted in a stored body, never offered.
-RETIRED = frozenset({("captains", "checkin_seconds")})
+RETIRED: frozenset[tuple[str, str]] = frozenset()
 SECTIONS: dict[str, Any] = {
     "ready_check": ReadyCheck,
     "captains": Captains,

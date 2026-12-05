@@ -53,13 +53,11 @@ def publish(body: dict[str, object], created_by: Any = None) -> DraftModeVersion
 
 
 def _same(stored: object, mode: DraftMode) -> bool:
-    """Whether a stored body sets exactly this mode. Retired settings don't count."""
+    """Whether a stored body sets exactly this mode."""
     try:
-        old = parse_mode(stored)
+        return parse_mode(stored) == mode
     except ModeValidationError:
         return False
-    keep = {"captains": {"checkin_seconds"}}
-    return old.model_dump(exclude=keep) == mode.model_dump(exclude=keep)
 
 
 def load_yaml(path: Path) -> dict[str, object]:

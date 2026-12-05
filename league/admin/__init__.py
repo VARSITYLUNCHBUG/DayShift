@@ -314,7 +314,10 @@ def _after_settings_saved(form: forms.BaseForm) -> None:
 
 RUNTIME_FIELDSETS: Any = (
     ("Queue", {"fields": ("max_concurrent_matches", "queue_idle_minutes", "queue_warn_minutes")}),
-    ("Captains and the hero draft", {"fields": ("auto_captain", "hero_captains")}),
+    (
+        "Captains and the hero draft",
+        {"fields": ("auto_captain", "keep_captains_on_timeout", "hero_captains")},
+    ),
     (
         "Match channels and voice",
         {
