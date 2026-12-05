@@ -8,7 +8,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('league', '0007_hero_wishes'),
+        ('league', '0008_hero_wishes'),
     ]
 
     operations = [

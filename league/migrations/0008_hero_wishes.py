@@ -8,7 +8,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('league', '0006_match_chat_slowmode'),
+        ('league', '0007_captain_checkin_mode'),
     ]
 
     operations = [
