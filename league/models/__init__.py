@@ -2,6 +2,7 @@ from league.models.alerts import StaffAlert
 from league.models.api import ApiMatchCheck
 from league.models.champions import Champion
 from league.models.community import Community, RuntimeSettings, VoiceChannelSlot
+from league.models.cutover import CutoverEntry, RatingCutover
 from league.models.hero_draft import HeroCaptainRequest
 from league.models.interim import InterimPointsChange, InterimRating
 from league.models.matches import (
@@ -37,6 +38,7 @@ __all__ = [
     "ChannelPing",
     "Community",
     "CommunityRoleGrant",
+    "CutoverEntry",
     "DraftAction",
     "DraftModeVersion",
     "EarlyLeave",
@@ -59,6 +61,7 @@ __all__ = [
     "PlayerSwap",
     "PrioEntry",
     "QueueEntry",
+    "RatingCutover",
     "RatingEvent",
     "RatingRun",
     "ResultSubmission",

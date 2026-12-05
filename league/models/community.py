@@ -160,6 +160,14 @@ class RuntimeSettings(models.Model):
         "(Interim ratings, Import NeatQueue CSV), instead of the OpenSkill rating. OpenSkill keeps "
         "running underneath; turn this off to cut over to it.",
     )
+    rating_link_deadline = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Rating cutover: players link Steam with /link by this time. Then the bot "
+        "fetches each linked player's public match stats (never their rank) and works out a "
+        "starting rating for a preview under Rating cutovers, where you confirm it. Empty: no "
+        "cutover planned.",
+    )
     interim_start_points = models.IntegerField(
         default=1000, help_text="Points for a player who wasn't in the NeatQueue import."
     )

@@ -43,6 +43,8 @@ EXEMPT: dict[str, str] = {
     "league.matchparticipant": _PLAYED,
     "league.herowish": _PLAYED,
     "league.herocaptainrequest": _PLAYED,
+    "league.ratingcutover": "made by the rating cutover at its link deadline",
+    "league.cutoverentry": "made by the rating cutover at its link deadline",
     "league.matchresource": _PLAYED,
     # Each names a real Discord channel, which the bot makes the first time a match needs one.
     "league.voicechannelslot": _PLAYED,
