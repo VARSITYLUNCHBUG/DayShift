@@ -117,4 +117,6 @@ class CutoverEntry(models.Model):
         ]
 
     def __str__(self) -> str:
-        return f"{self.player_id} in cutover {self.cutover_id} ({self.status})"
+        # Blank on purpose: the preview table names the player in its own column, and the admin
+        # prints this above every row of it.
+        return ""

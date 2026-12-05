@@ -30,7 +30,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='runtimesettings',
             name='hero_captains',
-            field=models.BooleanField(default=False, help_text="Hero draft captains: after the player draft, teammates can ask to draft heroes, and the captain picks one of them or keeps it. Players also send up to three ranked hero preferences, which go privately to whoever drafts. Read when a match's player draft ends, so a change applies from the next match. Scrims are unaffected."),
+            field=models.BooleanField(default=False, verbose_name='Hero draft captains', help_text="Hero draft captains: after the player draft, teammates can ask to draft heroes, and the captain picks one of them or keeps it. Players also send up to three ranked hero preferences, which go privately to whoever drafts. Read when a match's player draft ends, so a change applies from the next match. Scrims are unaffected."),
         ),
         migrations.CreateModel(
             name='HeroCaptainRequest',
