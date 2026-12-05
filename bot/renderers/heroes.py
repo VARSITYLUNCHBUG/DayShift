@@ -85,11 +85,15 @@ def render_heroes(view: TeamHeroes, viewer_id: int) -> LayoutView:
     """A player's Heroes card: set your three, and see your team's. Every choice is re-checked by
     the league, so an old card's clicks are safe."""
     mine = _hero_list(view.mine) if view.mine else "none yet"
-    drafter = "You draft" if view.drafter_id == viewer_id else f"**{view.drafter_name}** drafts"
+    drafter = (
+        "You draft heroes for your team and see"
+        if view.drafter_id == viewer_id
+        else f"**{view.drafter_name}** drafts heroes for your team and sees"
+    )
     lines = [
         f"### Heroes for {view.team_name}",
         f"Your three: {mine}",
-        f"-# {drafter} heroes for your team and sees everyone's. Only your team can see these.",
+        f"-# {drafter} everyone's. Only your team can see these.",
         "",
         "**Your team**",
     ]
