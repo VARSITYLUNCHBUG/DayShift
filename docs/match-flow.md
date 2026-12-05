@@ -139,7 +139,11 @@ Before captains are set, an unfilled sub out still cancels; once the game is on,
 
 ## The match channel
 
-Players can chat freely, and the board stays at the bottom:
+Players can chat freely. During the hero draft, the board and hero buttons stay in place:
+
+- **Hero picks and bans** edit the existing messages, even when chat or pings follow them.
+  Chat does not move an active hero draft, in ranked matches or scrims. Deleted or uneditable
+  messages are recreated when needed. Outside the hero draft, the board follows chat as below.
 
 - **Pings** sit just above the board. A status change deletes the earlier ones, and so does a new
   lobby host or a repeat staff request. Chat is never deleted.

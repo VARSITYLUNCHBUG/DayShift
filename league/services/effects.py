@@ -438,6 +438,8 @@ def _debounce_move(
     """Move once chat is pushing the message out of view, after a quiet moment. Non-stop chat
     can only hold that off for so long; a message or two left below moves it much later.
     `notice`: the message is one of our own notices, counted apart as well."""
+    if kind == "move_board" and match is not None and match.status == Status.CHAMPION_DRAFT:
+        return  # Keep the hero draft where it is while players choose picks and bans.
     moment = now()
     pending = OutboxEffect.objects.filter(
         match=match, lane=lane or "", kind=kind, status=EffectStatus.PENDING, attempts=0

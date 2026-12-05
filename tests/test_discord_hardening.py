@@ -471,6 +471,37 @@ def test_a_champion_draft_step_edits_the_grid_in_place(wired: Community) -> None
     assert {board, *[g for g in grid if g]} <= gateway.edited
 
 
+@pytest.mark.parametrize("queued_move", [False, True])
+def test_hero_draft_keeps_messages_in_place_below_chat(wired: Community, queued_move: bool) -> None:
+    from league.domain.draft_plan import build_plan, team_for_role
+    from league.services import draft
+
+    gateway = FakeGateway()
+    match = to_champion_draft(popped_match(wired, gateway))
+    drain(gateway)
+    channel = effects.resource_id(match.pk, ResourceKind.TEXT)
+    board = effects.resource_id(match.pk, ResourceKind.BOARD_MESSAGE)
+    grid = _grid_ids(match.pk)
+    assert channel is not None and board is not None and any(grid)
+    chat = gateway.chat(channel)
+    for _ in range(effects.BOARD_MOVE_AFTER_MESSAGES + 1):
+        effects.note_chat(channel)
+    assert not OutboxEffect.objects.filter(
+        match=match, kind="move_board", status=EffectStatus.PENDING
+    ).exists()
+    if queued_move:
+        # A move queued before the hero draft must not move it either.
+        common.add_effect(wired, "move_board", {}, match=match)
+    step = build_plan(match.mode)[match.step_index]
+    captain = match.captain_of(team_for_role(step.role, match.champion_first_pick)).player
+    draft.choose_champion(match.pk, captain, match.step_index, draft.available_champions(match)[0])
+    drain(gateway)
+    assert effects.resource_id(match.pk, ResourceKind.BOARD_MESSAGE) == board
+    assert _grid_ids(match.pk) == grid
+    assert gateway.messages[channel].index(board) < gateway.messages[channel].index(chat)
+    assert {board, *[g for g in grid if g]} <= gateway.edited
+
+
 def test_a_notice_below_the_board_leaves_it_where_it_is(wired: Community) -> None:
     gateway = FakeGateway()
     match = popped_match(wired, gateway)

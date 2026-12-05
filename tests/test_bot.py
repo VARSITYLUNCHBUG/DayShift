@@ -1543,14 +1543,15 @@ def test_champion_grid_follows_the_board_and_goes_when_the_draft_ends(wired: Com
     )
     picker = new_grid[0]
 
-    # Chat below moves both, leaving one of each.
+    # Hero drafting stays where it is even when chat follows the board and grid.
     text_id = resource(match, ResourceKind.TEXT)
     chat = [gateway.chat(text_id) for _ in range(effects.BOARD_MOVE_AFTER_MESSAGES)]
     run_due_board_moves(gateway)
-    assert_board_last(gateway, match)
     order = channel_order(gateway, fresh(match))
-    assert board not in order
-    assert picker not in order
+    assert resource(match, ResourceKind.BOARD_MESSAGE) == board
+    assert resource(match, ResourceKind.PICKER_MESSAGE) == picker
+    assert board in order and picker in order
+    assert order.index(picker) < order.index(chat[0])
     assert set(chat) <= set(order)
 
     # Once the draft ends, the grid goes and the board is last again.

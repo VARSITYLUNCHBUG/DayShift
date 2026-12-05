@@ -11,6 +11,7 @@ import pytest
 from django.db import IntegrityError, connections, transaction
 
 from bot.db import db
+from bot.effects.gateway import EditCapped
 from bot.renderers.board import render_board, render_pickers
 from bot.renderers.random_draft import render_random_draft
 from league.domain import engine
@@ -429,7 +430,7 @@ def test_the_board_posts_then_keeps_its_grid_below(server: Community) -> None:
 
 
 @pytest.mark.django_db(transaction=True)
-def test_chat_moves_the_scrim_back_to_the_bottom(server: Community, clock: Clock) -> None:
+def test_chat_leaves_the_hero_draft_in_place(server: Community, clock: Clock) -> None:
     gateway = FakeGateway()
     match = _captained(server)
     drain(gateway)
@@ -441,8 +442,8 @@ def test_chat_moves_the_scrim_back_to_the_bottom(server: Community, clock: Clock
     clock.advance(effects.SCRIM_MOVE.quiet_seconds + 1)
     drain(gateway)
     moved = _board_id(match)
-    assert moved != before
-    assert gateway.messages[CHANNEL][-3:] == [moved, *_grid_ids(match)]
+    assert moved == before
+    assert gateway.messages[CHANNEL][:3] == [before, *_grid_ids(match)]
 
 
 @pytest.mark.django_db(transaction=True)
@@ -503,13 +504,23 @@ def test_a_stuck_scrim_does_not_hold_up_the_next(server: Community) -> None:
 
 
 @pytest.mark.django_db(transaction=True)
-def test_a_failed_delete_is_retried_on_its_own(server: Community) -> None:
+def test_a_failed_delete_is_retried_on_its_own(
+    server: Community, monkeypatch: pytest.MonkeyPatch
+) -> None:
     gateway = FakeGateway()
     match = _captained(server)
     drain(gateway)
     old_board, old_grid = _board_id(match), _grid_ids(match)
     match = _fresh(match)
-    gateway.chat(CHANNEL)  # Chat below it: the next render posts the board and grid afresh.
+    # An uneditable board still has to be recreated, including retryable cleanup.
+    edit = gateway.edit_view
+
+    async def capped(channel_id: int, message_id: int, view: Any, **kwargs: Any) -> None:
+        if message_id == old_board:
+            raise EditCapped("old board")
+        await edit(channel_id, message_id, view, **kwargs)
+
+    monkeypatch.setattr(gateway, "edit_view", capped)
     gateway.fail_next["delete_message"] = _http_error(500, 0)
     draft.choose_champion(
         match.pk, acting_captain(match), match.step_index, draft.available_champions(match)[0]

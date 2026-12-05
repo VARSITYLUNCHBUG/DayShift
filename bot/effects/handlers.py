@@ -455,7 +455,8 @@ async def _render_board(
         raise Skip("Lobby channel isn't up yet; creating it renders the board.")
     resources = live
     messages = _match_flow(resources, channel_id)
-    if bottom is None and messages.board_id is not None:
+    keep_position = state.status == Status.CHAMPION_DRAFT
+    if not keep_position and bottom is None and messages.board_id is not None:
         bottom = await _board_in_view(env, messages)
     try:
         reposted = await flow.render(
@@ -466,6 +467,7 @@ async def _render_board(
             render_pickers(state),
             log_extra={"match": env.match_id},
             bottom=bottom,
+            keep_position=keep_position,
         )
     except ChannelGone:
         if state.is_scrim:
