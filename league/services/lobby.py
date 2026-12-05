@@ -406,10 +406,14 @@ def advance_checkin(match: Match) -> None:
 
 
 def on_checkin_timeout(match: Match) -> None:
-    """A captain who didn't check in is replaced by the highest-rated eligible player left, who
-    gets the full time. Votes don't count here: letting the check-in lapse mustn't hand the
+    """Keep captains and start the draft when configured; otherwise replace an absent captain
+    with the highest-rated eligible player left, who gets the full time. Votes don't count
+    here: letting the check-in lapse mustn't hand the
     captaincy to a friend the lapser voted for. With nobody left to ask, the draft starts with
     the captains it has."""
+    if runtime.of(match.community_id).keep_captains_on_timeout:
+        begin_player_draft(match, source=Source.TIMEOUT)
+        return
     participants = list(match.participants.active())
     absent = [p for p in participants if p.is_captain and p.checked_in_at is None]
     taken = {p.player_id for p in participants if p.is_captain or p.missed_checkin}

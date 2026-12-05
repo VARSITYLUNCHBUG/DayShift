@@ -246,6 +246,7 @@ class RuntimeSettingsForm(forms.ModelForm):
             "queue_idle_minutes",
             "queue_warn_minutes",
             "auto_captain",
+            "keep_captains_on_timeout",
             "open_match_voice",
             "match_channel_close_minutes",
             "match_chat_slowmode_seconds",
@@ -298,6 +299,7 @@ class RuntimeSettingsAdmin(admin.ModelAdmin):
     list_display = (
         "community",
         "auto_captain",
+        "keep_captains_on_timeout",
         "open_match_voice",
         "match_channel_close_minutes",
         "max_concurrent_matches",
@@ -306,7 +308,12 @@ class RuntimeSettingsAdmin(admin.ModelAdmin):
         "api_results",
         "interim_points",
     )
-    list_editable = ("auto_captain", "open_match_voice", "match_channel_close_minutes")
+    list_editable = (
+        "auto_captain",
+        "keep_captains_on_timeout",
+        "open_match_voice",
+        "match_channel_close_minutes",
+    )
     form = RuntimeSettingsForm
     readonly_fields = ("community",)
 

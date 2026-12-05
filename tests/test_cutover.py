@@ -130,6 +130,62 @@ def test_with_nobody_left_to_ask_the_draft_starts(voting: Match, clock: Clock) -
     assert fresh(match).status == Status.PLAYER_DRAFT
 
 
+@pytest.mark.parametrize("confirmed", [0, 1])
+def test_keep_captains_starts_draft_then_auto_picks(
+    voting: Match, clock: Clock, confirmed: int
+) -> None:
+    runtime.update(voting.community, keep_captains_on_timeout=True)
+    match = vote_only(voting)
+    captains = dict(match.participants.filter(is_captain=True).values_list("team", "player_id"))
+    if confirmed:
+        lobby.check_in(match.pk, match.captain_of("A").player)
+    clock.advance(59)
+    deadlines.tick()
+    assert fresh(match).status == Status.CAPTAIN_CHECKIN
+    clock.advance(2)
+    deadlines.tick()
+    match = fresh(match)
+    assert match.status == Status.PLAYER_DRAFT
+    assert (
+        dict(match.participants.filter(is_captain=True).values_list("team", "player_id"))
+        == captains
+    )
+    assert not match.participants.filter(missed_checkin=True).exists()
+    assert match.deadline_at is not None
+    clock.advance((match.deadline_at - clock.now()).total_seconds() + 1)
+    deadlines.tick()
+    match = fresh(match)
+    assert match.step_index > 0
+    assert match.participants.exclude(team="").count() > 2
+    assert (
+        dict(match.participants.filter(is_captain=True).values_list("team", "player_id"))
+        == captains
+    )
+
+
+def test_keep_captains_still_starts_early_when_both_confirm(voting: Match) -> None:
+    runtime.update(voting.community, keep_captains_on_timeout=True)
+    match = vote_only(voting)
+    lobby.check_in(match.pk, match.captain_of("A").player)
+    assert fresh(match).status == Status.CAPTAIN_CHECKIN
+    lobby.check_in(match.pk, match.captain_of("B").player)
+    assert fresh(match).status == Status.PLAYER_DRAFT
+
+
+def test_keep_captains_board_explains_timeout_and_web_toggle(voting: Match) -> None:
+    from league.admin import RuntimeSettingsForm
+
+    form = RuntimeSettingsForm(instance=runtime.of(voting.community))
+    assert "keep_captains_on_timeout" in form.fields
+    runtime.update(voting.community, keep_captains_on_timeout=True)
+    match = vote_only(voting)
+    text = _texts(render_board(boards.board_state(match.pk)))
+    assert "I'm here" in text
+    assert "these captains stay" in text
+    assert "auto-picked" in text
+    assert "replaced" not in text
+
+
 def test_the_board_shows_the_check_in(voting: Match) -> None:
     match = vote_only(voting)
     lobby.check_in(match.pk, match.captain_of("A").player)

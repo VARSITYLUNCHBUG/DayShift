@@ -113,6 +113,14 @@ class RuntimeSettings(models.Model):
         help_text="On: captains are picked automatically, by experience and then rating. "
         "Off: players vote for captains. Scrims are unaffected.",
     )
+    keep_captains_on_timeout = models.BooleanField(
+        default=False,
+        verbose_name="Keep captains after check-in timeout",
+        help_text="On: keep the selected captains when their check-in time expires and start "
+        "the player draft; normal pick timers auto-pick for absent captains. Off: replace "
+        "captains who do not check in. Both modes start early if both captains confirm. "
+        "Applies when a ranked captain check-in times out; scrims are unaffected.",
+    )
     open_match_voice = models.BooleanField(
         default=False,
         help_text="Let anyone in the server join a match's voice channels, not only its players.",

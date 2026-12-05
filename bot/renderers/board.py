@@ -96,6 +96,8 @@ def countdown(state: BoardState) -> str:
     if state.deadline_at is None or state.status in {Status.DISPUTED, Status.IN_PROGRESS}:
         return ""
     label = TIMER_LABELS.get(state.status, "Ends")
+    if state.status == Status.CAPTAIN_CHECKIN and state.keep_captains_on_timeout:
+        label = "The player draft starts"
     if style.is_paused(state.deadline_at):
         return f"⏸ {label}: paused"
     return f"{label} {_stamp(state.deadline_at)}"
@@ -219,10 +221,17 @@ def _captain_checkin(state: BoardState, box: Container[Any]) -> None:
             continue
         mark = "✅" if captain.player_id in state.checked_in_ids else "⏳"
         rows.append(f"{mark} 👑 {player_mention(captain.discord_user_id)} ({captain.rating_label})")
+    timeout_text = (
+        "When time expires, these captains stay and the draft starts. Missed picks are auto-picked."
+        if state.keep_captains_on_timeout
+        else "A captain who doesn't confirm is replaced by the next player in line."
+    )
     box.add_item(
         TextDisplay(
-            "Captains: press **I'm here** to start the player draft. A captain who doesn't is "
-            "replaced by the next player in line.\n" + "\n".join(rows)
+            "Captains: press **I'm here** to start the player draft. "
+            + timeout_text
+            + "\n"
+            + "\n".join(rows)
         )
     )
     box.add_item(

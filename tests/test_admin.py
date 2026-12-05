@@ -99,6 +99,16 @@ def _kinds() -> set[str]:
 # --- Runtime settings ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("enabled", [True, False])
+def test_host_can_switch_captain_checkin_mode(
+    host: Client, league: Community, enabled: bool
+) -> None:
+    runtime.update(league, keep_captains_on_timeout=not enabled)
+    response = _save_settings(host, league, keep_captains_on_timeout=enabled)
+    assert response.status_code == 302
+    assert runtime.of(league).keep_captains_on_timeout is enabled
+
+
 def test_turning_the_interim_on_rebuilds_points_and_redraws(
     host: Client, league: Community, players: list[Player]
 ) -> None:
