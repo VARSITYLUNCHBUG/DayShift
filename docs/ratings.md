@@ -154,6 +154,39 @@ correction, so a rescore or a void puts them right by itself. Turning **Interim 
 then on. The start points and K-factor are runtime settings; changing them rebuilds the points as
 if they had always applied.
 
+## The rating cutover
+
+The planned way off NeatQueue: everyone starts a new season on an OpenSkill rating worked out from
+their public Deadlock match stats.
+
+1. **Set the deadline.** Set **Rating link deadline** in
+   [Runtime settings](admin.md#runtime-settings) and ask players to `/link` their Steam account by
+   then. The first account a player linked counts as their main.
+2. **Stats are fetched.** When the deadline passes, a cutover appears under **Rating cutovers** in
+   the admin, with everyone in the league. The bot asks deadlock-api for each main account's
+   public stats over the 90 days before the deadline (normal mode, ranked and unranked), in batches
+   it paces to deadlock-api's limits. Nobody's rank or badge is ever used. A staff alert says when
+   the preview is ready.
+3. **The formula.** For each player with at least 20 matches: their win rate (pulled towards 50%,
+   so a lucky few games don't count for much), KDA, and damage, souls and objective damage per
+   minute are each compared with the other players here, weighted (win rate 0.35, KDA 0.20, damage
+   0.20, souls 0.15, objectives 0.10), and added up into one score. The score sets the starting
+   skill around the usual start (3 skill points per standard deviation, at most 6 either way); the
+   more matches behind it, the less uncertain the rating starts.
+4. **Look it over.** The cutover's page lists each player's NeatQueue points, rating now and the
+   rating they'd start at, and why. Change the weights, the spread or the minimum matches and save
+   to recompute, with no new fetches. **Fetch again for players with no stats** retries anyone
+   whose history was hidden or missing, after they've opened it. **Download the preview as CSV**
+   exports it.
+5. **Confirm.** **Confirm cutover** opens a new season with everyone seeded, turns the NeatQueue
+   points off and redraws the leaderboard. Players without a link, without stats or with too few
+   matches start at the default. It's refused while a ranked match is live. Seeded players still
+   play their 10 placement matches, so a seed that's off corrects itself.
+
+These are public matchmaking stats, so they measure general Deadlock skill, not how someone does
+in PUGs here, and the scale is relative to this server's players. Coverage depends on what
+deadlock-api has seen. To start again, cancel the cutover and set a new deadline.
+
 ## Leaderboard
 
 `#leaderboard` shows everyone in the league as images, highest first: rank, rating (points during
