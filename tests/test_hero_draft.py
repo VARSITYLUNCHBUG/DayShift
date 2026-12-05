@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
-import pytest
+import asyncio
+from collections.abc import Iterator
 
+import pytest
+from django.db import connections
+
+from bot.db import db
 from bot.renderers.board import render_board
 from bot.renderers.heroes import render_decision, render_heroes
 from league.domain.draft_plan import build_plan, team_for_role
@@ -12,6 +17,7 @@ from league.domain.errors import InvalidAction, NotAllowed, StaleAction
 from league.models import Champion, Community, HeroCaptainRequest, Match, OutboxEffect, Player
 from league.models.hero_draft import HeroRequestStatus as RS
 from league.services import boards, draft, hero_draft, lobby, runtime, swaps
+from league.services import community as community_service
 from league.services.effects import lane_of
 from tests.conftest import make_player
 from tests.helpers import (
@@ -23,7 +29,30 @@ from tests.helpers import (
     settle_coinflip_for,
     vote_captains,
 )
-from tests.test_bot import MAX_COMPONENTS, count_components
+from tests.test_bot import (
+    ARCHIVE_CHANNEL,
+    MAX_COMPONENTS,
+    QUEUE_CHANNEL,
+    RESULTS_CHANNEL,
+    WAITING_ROOM,
+    count_components,
+)
+
+
+@pytest.fixture
+def wired(transactional_db: None) -> Iterator[Community]:
+    """A server wired as test_bot's is, for the effect worker."""
+    row = community_service.ensure(guild_id=999, name="Test")
+    community_service.save_wiring(
+        row.pk,
+        waiting_room_channel_id=WAITING_ROOM,
+        queue_channel_id=QUEUE_CHANNEL,
+        results_channel_id=RESULTS_CHANNEL,
+        archive_channel_id=ARCHIVE_CHANNEL,
+    )
+    row.refresh_from_db()
+    yield row
+    asyncio.run(db(connections.close_all))  # The worker's connection would block the drop.
 
 
 @pytest.fixture
@@ -299,3 +328,37 @@ def test_the_board_names_the_hero_captain_through_the_draft(flip: Match) -> None
     text = str(render_board(state).to_components())
     assert f"<@{alex.discord_user_id}>" in text and "heroes_open" in text
     assert count_components(render_board(state).to_components()) <= MAX_COMPONENTS
+
+
+# --- The DM, through the effect worker -----------------------------------------------------------
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_digest_reaches_the_drafter_by_dm_and_closed_dms_skip_it(
+    wired: Community, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.test_bot import FakeGateway, drain, popped_match
+
+    monkeypatch.setattr(hero_draft, "DIGEST_DELAY_SECONDS", 0)
+    runtime.update(wired, hero_captains=True)
+    gateway = FakeGateway()
+    match = run_player_draft(vote_captains(ready_all(popped_match(wired, gateway))))
+    drain(gateway)
+    gateway.dms.clear()
+    alex, bo = teammates(match, "A")[:2]
+    hero = Champion.objects.get(pk=fresh(match).champion_pool[0])
+    hero_draft.request(match.pk, alex)
+    hero_draft.decide(match.pk, captain(match, "A"), alex.pk)
+    hero_draft.set_preference(match.pk, bo, 1, hero.pk)
+    hero_draft.set_preference(match.pk, bo, 2, fresh(match).champion_pool[1])
+    drain(gateway)
+    sent = [str(view.to_components()) for user_id, view in gateway.dms]
+    assert [user_id for user_id, _view in gateway.dms] == [alex.discord_user_id]  # One, merged.
+    assert f"1. {hero.name}" in sent[0] and bo.display_name in sent[0]
+    gateway.dms.clear()
+    gateway.closed_dms.add(alex.discord_user_id)
+    hero_draft.clear_preferences(match.pk, bo)
+    hero_draft.set_preference(match.pk, bo, 1, hero.pk)
+    drain(gateway)  # Skipped, not retried: the Heroes button shows the same.
+    assert not gateway.dms
+    assert not OutboxEffect.objects.filter(kind="hero_digest", status="pending").exists()
