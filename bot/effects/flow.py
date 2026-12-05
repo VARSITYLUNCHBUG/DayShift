@@ -1,6 +1,7 @@
 """Keeps a draft message, and the hero grid below it, at the bottom of a channel.
 
-Every board uses this, ranked and scrim. The board message is edited in place while it's still
+Active hero drafts opt out of following chat: their existing messages are edited where they are.
+Every board uses this, ranked and scrim. Otherwise the board is edited in place while it's still
 in view, and posted again below any chat otherwise. The grid is edited in place too while its
 messages keep their number, and only what changed is sent: a draft step that changes the board
 alone costs one edit, not two grid posts and two deletes. A grid that grows or shrinks is posted
@@ -96,13 +97,17 @@ async def render(
     *,
     log_extra: dict[str, object] | None = None,
     bottom: bool | None = None,
+    keep_position: bool = False,
 ) -> bool:
     """Show `board` with `grid` below it. Returns whether the board was posted anew.
 
     `grid` may hold no more messages than `flow` has slots. `bottom` is whether the flow is
-    still last in the channel, when the caller has just checked.
+    still last in the channel, when the caller has just checked. `keep_position` edits the
+    existing flow wherever it is, recreating messages only when they cannot be edited.
     """
     extra = log_extra or {}
+    if keep_position:
+        bottom = True  # Edit existing messages even when chat follows the draft.
     if len(grid) > len(flow.grid_ids):
         # Only a roster far past today's would get here. Show what fits rather than nothing.
         logger.warning("Grid too big for its messages; showing the first ones", extra=extra)
@@ -132,7 +137,7 @@ async def render(
         grid_done = await _grid_in_place(
             gateway, flow, grid, unchanged=shown is not None and shown[1] == grid_print
         )
-        if not grid_done and grid and not await at_bottom(gateway, flow):
+        if not keep_position and not grid_done and grid and not await at_bottom(gateway, flow):
             # A notice sits below the board: a grid posted now would land under it, apart from
             # its board. Post the board again, with the grid straight under it.
             in_place = False
