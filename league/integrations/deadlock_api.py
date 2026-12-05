@@ -68,6 +68,7 @@ _KINDS = (
     # A started lobby's match ID has a quota of its own (100 a second), apart from lobbies'.
     ("custom_match_id", re.compile(r"^/v1/matches/custom/[^/]+/match-id$")),
     ("custom_lobby", re.compile(r"^/v1/matches/custom/")),
+    ("player_hero_stats", re.compile(r"^/v1/players/hero-stats$")),
 )
 # A 429 that doesn't say how long: wait this long before trying that kind again.
 DEFAULT_WAIT_SECONDS = 60
@@ -280,6 +281,35 @@ def custom_match_id(party_id: str) -> int | None:
 
 
 # --- Steam -----------------------------------------------------------------------------------
+
+
+HERO_STATS_BATCH = 200  # The endpoint takes up to 1,000 accounts; smaller calls fail smaller.
+
+
+def player_hero_stats(account_ids: list[int], since: datetime) -> dict[int, list[dict[str, Any]]]:
+    """Each account's public match stats per hero since `since`, in normal (not street brawl)
+    ranked and unranked matches: matches, wins, kills, deaths, assists and per-minute damage,
+    souls and objective damage. Never a rank or badge. Accounts with no stats, or that hid them
+    (deadlock-api's opt-out), are left out; a batch of only hidden accounts is a 403."""
+    if not account_ids:
+        return {}
+    response = _request(
+        "GET",
+        "/v1/players/hero-stats",
+        params={
+            "account_ids": ",".join(map(str, account_ids)),
+            "min_unix_timestamp": int(since.timestamp()),
+            "game_mode": "normal",
+        },
+    )
+    if response.status_code == 404:
+        return {}
+    rows = response.json()
+    out: dict[int, list[dict[str, Any]]] = {}
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, dict) and isinstance(row.get("account_id"), int):
+            out.setdefault(int(row["account_id"]), []).append(row)
+    return out
 
 
 def steam_names(account_ids: list[int]) -> dict[int, str]:
