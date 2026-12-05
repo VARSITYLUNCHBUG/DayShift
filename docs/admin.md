@@ -33,6 +33,7 @@ rebuilds the points and the leaderboard.
 | Setting | Default | What it does |
 |---|---|---|
 | Auto Captain | Off | On: captains are appointed by experience and rating, with no vote. Off: players vote. Scrims are unaffected |
+| Keep captains after check-in timeout | Off | On: captains still confirm, but when the check-in timer expires the draft starts with the same captains. Missed picks use the normal auto-pick timers. Off: absent captains are replaced. Both modes start early when both confirm. Applies at a ranked check-in timeout; scrims are unaffected |
 | Open match voice | Off | On: anyone in the server can see and join a match's voice channels. Off: only its players and match staff. A pooled channel picks up a change the next time a match takes it |
 | Match channel close minutes | 3 | How long a finished match's text channel stays before it's deleted |
 | Match chat slowmode seconds | 3 | Discord slowmode in each new match channel: how long each player waits between messages, so chat can't bury the board. Staff aren't slowed. Set when the channel is made, at no extra request; a change applies to the next match. 0 turns it off |
