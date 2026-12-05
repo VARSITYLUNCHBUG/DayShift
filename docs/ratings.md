@@ -51,7 +51,8 @@ awards switch at `placement_games` rated matches instead.
 
 All the values live in each season's `rating_params`, over the defaults, and are fixed once the
 season has rated a match. Start a new season with fresh ratings with the **Start the next season**
-action on the server's row in the admin, which asks for any new values as JSON. Or from a shell:
+action on the server's row in the admin, which shows every value as a field filled in with the
+defaults ([Rating settings](admin.md#rating-settings)). Or from a shell:
 
 ```bash
 uv run python manage.py start_season --params '{"beta": 3.5}'
