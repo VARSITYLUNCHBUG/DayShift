@@ -76,6 +76,7 @@ from league.services import (
 from league.services import community as community_service
 
 from . import config_forms as admin_forms
+from . import cutover as _cutover_admin  # noqa: F401  Registers the rating cutover's pages.
 from .config_forms import CommunityForm, DraftModeForm, SeasonForm, StartSeasonForm
 
 # The header's "View site" link goes to the staff calibration dashboard.
@@ -284,6 +285,7 @@ class RuntimeSettingsForm(forms.ModelForm):
             "interim_points",
             "interim_start_points",
             "interim_k_factor",
+            "rating_link_deadline",
         )
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -330,8 +332,15 @@ RUNTIME_FIELDSETS: Any = (
     ),
     ("Lobbies and results", {"fields": ("lobby_region", "api_results", "score_ocr")}),
     (
-        "NeatQueue interim",
-        {"fields": ("interim_points", "interim_start_points", "interim_k_factor")},
+        "NeatQueue interim and the rating cutover",
+        {
+            "fields": (
+                "interim_points",
+                "interim_start_points",
+                "interim_k_factor",
+                "rating_link_deadline",
+            )
+        },
     ),
 )
 
