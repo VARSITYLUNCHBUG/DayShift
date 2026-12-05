@@ -163,6 +163,7 @@ class BoardState:
     voted_ids: frozenset[int] = frozenset()
     # Captains who have pressed I'm here.
     checked_in_ids: frozenset[int] = frozenset()
+    keep_captains_on_timeout: bool = False
     teams_confirmed_ids: frozenset[int] = frozenset()  # Captains who pressed Teams ready.
     # Completed matches a player needs before they can captain. 0 means anyone can.
     captain_min_games: int = 0
@@ -395,6 +396,7 @@ def board_state(match_id: int) -> BoardState:
             )
         )
     if match.status == Status.CAPTAIN_CHECKIN:
+        state.keep_captains_on_timeout = runtime.of(match.community_id).keep_captains_on_timeout
         state.checked_in_ids = frozenset(
             participants.filter(is_captain=True, checked_in_at__isnull=False).values_list(
                 "player_id", flat=True
