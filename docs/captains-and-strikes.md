@@ -64,4 +64,5 @@ So voiding a match also takes back the clean game it counted for.
 | `/ban revoke` | Lifts it and removes its strikes too, unless told to keep them |
 | `/ban strikes` | Adds or removes strikes by hand |
 
-All the numbers are in each server's `penalty_policy`, editable in the admin.
+All the numbers are in each server's penalty policy, edited field by field on the server's page in
+the admin ([Penalties](admin.md#penalties)).

@@ -14,6 +14,7 @@ class AlertKind(models.TextChoices):
     OCR_MISMATCH = "ocr_mismatch", "Scoreboard disagrees"
     AWARD_FREEZE = "award_freeze", "Award share frozen"
     LOBBY_FAILED = "lobby_failed", "Lobby couldn't be created"
+    CUTOVER_READY = "cutover_ready", "Rating cutover ready to confirm"
 
 
 class AlertStatus(models.TextChoices):

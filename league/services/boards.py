@@ -58,6 +58,8 @@ class PlayerLine:
     team: str = ""
     is_captain: bool = False
     is_ready: bool = False
+    # A teammate the captain handed the hero draft to: they ban and pick the team's heroes.
+    is_hero_drafter: bool = False
     captain_ok: bool = True  # Can be voted captain under the mode's rule.
     captain_note: str = ""  # Why not, such as "2/5 matches".
 
@@ -165,6 +167,11 @@ class BoardState:
     checked_in_ids: frozenset[int] = frozenset()
     keep_captains_on_timeout: bool = False
     teams_confirmed_ids: frozenset[int] = frozenset()  # Captains who pressed Teams ready.
+    # Hero draft captains are on for this match, from the coinflip to the end of the hero draft.
+    hero_draft: bool = False
+    # Who has asked to draft heroes, per team, waiting for their captain. Names only: the
+    # board never shows anyone's hero preferences.
+    hero_asking: dict[str, tuple[str, ...]] = field(default_factory=dict)
     # Completed matches a player needs before they can captain. 0 means anyone can.
     captain_min_games: int = 0
     # Team A's chance of winning once both teams are drafted, from current ratings.
@@ -285,6 +292,8 @@ def board_state(match_id: int) -> BoardState:
         is_terminal=match.status in TERMINAL,
     )
     state.captains = {p.team: p.name for p in players if p.is_captain and p.team}
+    _hero_draft(state, match)
+    players = state.players
     team_a = [p.player_id for p in players if p.team == "A"]
     team_b = [p.player_id for p in players if p.team == "B"]
     if len(team_a) == len(team_b) == mode.team_size and match.status not in TERMINAL:
@@ -340,8 +349,8 @@ def board_state(match_id: int) -> BoardState:
         )
         state.step_action = step.action
         state.acting_team = team_for_role(step.role, first)
-        captains = [p for p in players if p.is_captain and p.team == state.acting_team]
-        state.acting_captain_name = captains[0].name if captains else ""
+        actor = acting_line(players, state.acting_team, step.action)
+        state.acting_captain_name = actor.name if actor else ""
         state.turn_position, state.turn_total = _turn_progress(plan, match.step_index)
         _next_turn(state, plan, match, players)
     if match.status == Status.CHAMPION_DRAFT:
@@ -437,6 +446,42 @@ def board_state(match_id: int) -> BoardState:
     return state
 
 
+def acting_line(players: list[PlayerLine], team: str, action: str) -> PlayerLine | None:
+    """Who acts for `team`: the captain picks players; heroes are banned and picked by the hero
+    captain, when the captain has handed the hero draft to one."""
+    on_team = [p for p in players if p.team == team]
+    if action != "player_pick":
+        hero = next((p for p in on_team if p.is_hero_drafter), None)
+        if hero is not None:
+            return hero
+    return next((p for p in on_team if p.is_captain), None)
+
+
+def _hero_draft(state: BoardState, match: Match) -> None:
+    """Mark who drafts heroes, and who has asked to, while it matters: from the coinflip to the
+    end of the hero draft. Never anyone's preferences."""
+    from league.services import hero_draft
+
+    if not hero_draft.enabled(match) or match.status not in hero_draft.SHOWN:
+        return
+    state.hero_draft = True
+    drafters = {}
+    for team in ("A", "B"):
+        if match.hero_captain_id(team) is not None:
+            drafters[team] = match.hero_drafter_of(team).pk
+    state.players = [
+        replace(line, is_hero_drafter=True)
+        if not line.is_captain and drafters.get(line.team) == line.player_id
+        else line
+        for line in state.players
+    ]
+    asking: dict[str, list[str]] = {}
+    pending = match.hero_requests.filter(status="pending").select_related("player")
+    for row in pending.order_by("created_at", "id"):
+        asking.setdefault(row.team, []).append(row.player.display_name)
+    state.hero_asking = {team: tuple(names) for team, names in asking.items()}
+
+
 def _next_turn(
     state: BoardState, plan: tuple[PlanStep, ...], match: Match, players: list[PlayerLine]
 ) -> None:
@@ -453,7 +498,7 @@ def _next_turn(
     team = team_for_role(upcoming.role, first)
     if team == state.acting_team and upcoming.action == step.action:
         return
-    captain = next((p for p in players if p.is_captain and p.team == team), None)
+    captain = acting_line(players, team, upcoming.action)
     if captain is not None:
         state.next_captain_name = captain.name
         state.next_action = upcoming.action

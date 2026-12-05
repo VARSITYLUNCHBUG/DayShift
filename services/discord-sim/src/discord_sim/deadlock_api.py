@@ -8,6 +8,8 @@ This is its state; `rest/deadlock.py` serves it. It covers what the app calls:
   (`heroes.py`) unless `PUT /_sim/deadlock-api` replaces it, to try a new, renamed or retired hero.
 - Steam names (`/v1/players/steam`), for /link: every account has a made-up name unless
   `PUT /_sim/deadlock-api` names it, or marks it unknown with null.
+- Public hero stats (`/v1/players/hero-stats`), for the rating cutover: made up from each account
+  ID, the same every time, with every seventh account unknown.
 """
 
 from __future__ import annotations
@@ -177,6 +179,32 @@ class DeadlockApi:
                     "avatar": "",
                     "countrycode": None,
                     "realname": None,
+                }
+            )
+        return rows
+
+    def hero_stats(self, ids: list[int]) -> list[dict[str, Any]]:
+        """Made-up public stats, one hero row per account, for the rating cutover. The same
+        account always gets the same numbers; every seventh has none, as a player deadlock-api
+        hasn't seen."""
+        rows = []
+        for pk in dict.fromkeys(ids):
+            if pk % 7 == 0:
+                continue
+            skill = (pk * 2654435761) % 1000 / 1000  # Spread evenly over 0..1.
+            matches = 15 + int(skill * 120)
+            rows.append(
+                {
+                    "account_id": pk,
+                    "hero_id": HEROES[pk % len(HEROES)][0],
+                    "matches_played": matches,
+                    "wins": int(matches * (0.4 + 0.2 * skill)),
+                    "kills": round(matches * (3 + 5 * skill)),
+                    "deaths": round(matches * (6 - 2 * skill)),
+                    "assists": round(matches * (8 + 4 * skill)),
+                    "damage_per_min": round(900 + 900 * skill, 1),
+                    "networth_per_min": round(1100 + 600 * skill, 1),
+                    "obj_damage_per_min": round(150 + 250 * skill, 1),
                 }
             )
         return rows

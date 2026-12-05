@@ -151,6 +151,11 @@ def answer(match_id: int, captain: Player, swap_id: int, accept: bool) -> Player
     from league.services.draft import teams_changed
 
     teams_changed(match)  # Teams the captains had confirmed have changed: they confirm again.
+    from league.services import hero_draft
+
+    # A hero captain swapped away hands the hero draft back to their old captain, and their
+    # preferences now go to their new team's drafter.
+    hero_draft.players_moved(match, [give.player_id, take.player_id])
     add_effect(
         match.community,
         "swap_team_voice",
