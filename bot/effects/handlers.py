@@ -597,7 +597,8 @@ def _unchanged(message_id: int, key: str) -> bool:
 
 @effect("render_leaderboard")
 async def render_leaderboard_effect(env: Env) -> None:
-    """Every player, highest first, ten to an image and one image to a message. Edits the
+    """Every player, ten to an image and one image to a message, lowest first so the last
+    message (the one the channel opens on) holds the top players, #1 at its bottom. Edits the
     messages already there whose page changed (their image replaced in place), posts any more it
     needs and deletes any it no longer does. Runs after each result and every hour (the bot's
     leaderboard loop)."""
@@ -608,7 +609,7 @@ async def render_leaderboard_effect(env: Env) -> None:
     channel_id, message_ids = data.channel_id, data.message_ids
     if not channel_id:
         raise Skip("Leaderboard channel isn't set up.")
-    groups = leaderboard_image.split(data.rows)
+    groups = leaderboard_image.posting_order(data.rows)
     moment = now()
     kept: list[int] = []
     for index, group in enumerate(groups):
@@ -669,6 +670,53 @@ async def ping(env: Env) -> None:
         str(env.effect.payload["text"]),
         user_ids=[int(uid) for uid in env.effect.payload["user_ids"]],
     )
+
+
+@effect("cutover_fetch")
+async def cutover_fetch(env: Env) -> None:
+    """A rating cutover's public match stats from deadlock-api, a batch of accounts at a time,
+    until every linked player has an answer. A rate limit is waited out, not counted as a
+    failure; a batch that keeps failing is given up on, and those players start at the default.
+    Re-run safely: only accounts still waiting are asked for."""
+    from league.services import cutover
+
+    cutover_id = int(env.effect.payload["cutover_id"])
+    while True:
+        batch = await db(cutover.pending_accounts, cutover_id, deadlock_api.HERO_STATS_BATCH)
+        if batch is None:
+            raise Skip("The cutover isn't fetching stats any more.")
+        accounts, since = batch
+        if not accounts:
+            return
+        try:
+            found = await asyncio.to_thread(deadlock_api.player_hero_stats, accounts, since)
+        except deadlock_api.ApiError as exc:
+            if exc.status == 403:  # Every account in the batch hides its stats.
+                await db(cutover.record_hidden, cutover_id, accounts)
+                continue
+            if exc.rate_limited:
+                raise Later(exc.retry_after or deadlock_api.DEFAULT_WAIT_SECONDS, str(exc)) from exc
+            attempts = env.effect.attempts + 1
+            if attempts >= cutover.MAX_FETCH_ATTEMPTS:
+                await db(cutover.record_failure, cutover_id, accounts, attempts)
+                continue
+            raise
+        await db(cutover.record_stats, cutover_id, accounts, found)
+
+
+@effect("hero_digest")
+async def hero_digest(env: Env) -> None:
+    """A team's hero preferences, privately, to whoever drafts its heroes. Read when it's sent,
+    so a burst of changes is one DM with the latest. Closed DMs drop it: the board's Heroes
+    button shows the same."""
+    from league.services import hero_draft
+
+    note = await db(hero_draft.digest, env.match_id, str(env.effect.payload["team"]))
+    if note is None:
+        raise Skip("Nobody on the team has set heroes, or the hero draft is over.")
+    view = render_text_dm(env.match_id, note.heading, note.text)
+    if not await env.gateway.send_dm(note.discord_user_id, view):
+        raise Skip("DMs are closed.")
 
 
 @effect("dm_player")

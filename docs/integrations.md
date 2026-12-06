@@ -17,8 +17,9 @@ have gone and how many players are linked.
 Optional. `/link` takes a Steam profile link, SteamID64 or friend code and shows the Steam name to
 confirm. Custom profile links (`/id/name`) need `STEAM_WEB_API_KEY`.
 
-- A player can link several Steam accounts, a main and an alt say. Each account belongs to one
-  player.
+- Each account belongs to one player. Players are asked to link their main account. More than
+  one works, but isn't advertised: the first a player linked counts as their main, and it's the
+  one the [rating cutover](ratings.md#the-rating-cutover) reads stats from.
 - A link becomes verified the first time deadlock-api shows that account on the player's own team.
 - A player counts as in a match if any one of their accounts is.
 - `/unlink account` removes one, and `/unlink` alone removes them all. Staff can do the same for

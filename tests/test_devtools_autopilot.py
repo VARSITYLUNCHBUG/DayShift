@@ -224,6 +224,33 @@ def test_a_missed_checkin_hands_the_captaincy_on(popped: Match) -> None:
     assert body["match"]["turn"]["player_ids"] == [captains["B"]]
 
 
+def test_the_hero_draft_actions_ask_decide_and_wish(popped: Match) -> None:
+    from league.services import hero_draft, runtime
+
+    runtime.update(popped.community_id, hero_captains=True)
+    body = ok("POST", "matches/latest/advance", {"until": "coinflip", "via": "service"})
+    assert body["match"]["hero_draft"] is True
+    match = Match.objects.get(pk=popped.pk)
+    teammate = match.participants.filter(team="A", is_captain=False).first().player
+    ok("POST", "matches/latest/act", {"action": "hero_request", "player_id": teammate.pk})
+    ok(
+        "POST",
+        "matches/latest/act",
+        {"action": "hero_decide", "player_id": "captain:A", "args": {"player_id": teammate.pk}},
+    )
+    assert Match.objects.get(pk=popped.pk).hero_drafter_of("A") == teammate
+    ok(
+        "POST",
+        "matches/latest/act",
+        {"action": "wish", "player_id": teammate.pk, "args": {"heroes": ["haze", "seven"]}},
+    )
+    view = hero_draft.team_view(popped.pk, teammate)
+    assert [hero.name for hero in view.mine] == ["Haze", "Seven"]
+    # The autopilot then drafts as the hero captain, not the captain.
+    done = ok("POST", "matches/latest/advance", {"until": "lobby_code", "via": "service"})
+    assert done["to"] in {"lobby_code", "in_progress"}
+
+
 def test_a_refused_lobby_falls_back_to_the_host(popped: Match) -> None:
     ok("PUT", "lobbies", {"lobby": "fail"})
     ok("POST", "matches/latest/advance", {"until": "lobby_code", "via": "service"})
