@@ -51,7 +51,10 @@ class Gateway(Protocol):
         staff_role_ids: Iterable[int],
         *,
         viewer_role_ids: Iterable[int] = (),
-    ) -> int: ...
+        slowmode_seconds: int = 0,
+    ) -> int:
+        """`slowmode_seconds`: Discord's slowmode, set in the create call itself."""
+        ...
 
     async def create_voice_channel(
         self,
@@ -308,6 +311,7 @@ class DiscordGateway:
         staff_role_ids: Iterable[int],
         *,
         viewer_role_ids: Iterable[int] = (),
+        slowmode_seconds: int = 0,
     ) -> int:
         """A match text channel: its players, staff and `viewer_role_ids` (the PUGs role) talk."""
         guild = self._guild(guild_id)
@@ -315,7 +319,10 @@ class DiscordGateway:
             guild, member_ids, staff_role_ids, TEXT_MEMBER, SELF_TEXT, viewer_role_ids, TEXT_PUGS
         )
         channel = await guild.create_text_channel(
-            name, category=self._category(guild, category_id), overwrites=overwrites
+            name,
+            category=self._category(guild, category_id),
+            overwrites=overwrites,
+            slowmode_delay=slowmode_seconds,
         )
         return channel.id
 
@@ -343,7 +350,7 @@ class DiscordGateway:
             VOICE_MEMBER,
             SELF_VOICE,
             viewer_role_ids,
-            VOICE_VIEWER,
+            VOICE_MEMBER if open_to_everyone else VOICE_VIEWER,
         )
         if open_to_everyone:
             overwrites[guild.default_role] = VOICE_MEMBER
@@ -657,7 +664,8 @@ class DiscordGateway:
     ) -> None:
         viewers = set(viewer_role_ids)
         # @everyone is hidden, unless it's the viewer role (a server with no PUGs role).
-        overwrites = dict.fromkeys(viewers, VOICE_VIEWER)
+        # Role denies override @everyone allows: open voice must allow the PUG role too.
+        overwrites = dict.fromkeys(viewers, VOICE_MEMBER if open_to_everyone else VOICE_VIEWER)
         overwrites[guild_id] = VOICE_VIEWER if guild_id in viewers else HIDDEN
         if open_to_everyone:
             overwrites[guild_id] = VOICE_MEMBER

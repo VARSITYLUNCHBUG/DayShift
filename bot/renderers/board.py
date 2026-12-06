@@ -32,6 +32,7 @@ from league.services.boards import (
     PlayerLine,
     SubLine,
     SwapLine,
+    acting_line,
 )
 from league.services.subs import OfferInfo
 
@@ -96,6 +97,8 @@ def countdown(state: BoardState) -> str:
     if state.deadline_at is None or state.status in {Status.DISPUTED, Status.IN_PROGRESS}:
         return ""
     label = TIMER_LABELS.get(state.status, "Ends")
+    if state.status == Status.CAPTAIN_CHECKIN and state.keep_captains_on_timeout:
+        label = "The player draft starts"
     if style.is_paused(state.deadline_at):
         return f"⏸ {label}: paused"
     return f"{label} {_stamp(state.deadline_at)}"
@@ -104,6 +107,16 @@ def countdown(state: BoardState) -> str:
 def _team(state: BoardState, team: str) -> list[PlayerLine]:
     lines = [player for player in state.players if player.team == team]
     return sorted(lines, key=lambda line: not line.is_captain)
+
+
+HERO_DRAFTER_EMOJI = "🎯"
+
+
+def _mark(line: PlayerLine) -> str:
+    """The crown for the captain, the target for the teammate drafting heroes in their place."""
+    if line.is_captain:
+        return "👑 "
+    return f"{HERO_DRAFTER_EMOJI} " if line.is_hero_drafter else ""
 
 
 def _team_heading(state: BoardState, team: str, lines: list[PlayerLine]) -> str:
@@ -123,9 +136,7 @@ def _team_block(state: BoardState, team: str) -> str:
     lines = _team(state, team)
     if not lines:
         return f"**{state.team_name(team)}**\n-"
-    rows = [
-        f"{'👑 ' if line.is_captain else ''}{line.name} ({line.rating_label})" for line in lines
-    ]
+    rows = [f"{_mark(line)}{line.name} ({line.rating_label})" for line in lines]
     return f"{_team_heading(state, team, lines)}\n" + "\n".join(rows)
 
 
@@ -134,7 +145,7 @@ def _team_line(state: BoardState, team: str) -> str:
     lines = _team(state, team)
     if not lines:
         return f"**{state.team_name(team)}**"
-    names = ", ".join(f"{'👑 ' if line.is_captain else ''}{line.name}" for line in lines)
+    names = ", ".join(f"{_mark(line)}{line.name}" for line in lines)
     return f"{_team_heading(state, team, lines)}: {names}"
 
 
@@ -219,10 +230,17 @@ def _captain_checkin(state: BoardState, box: Container[Any]) -> None:
             continue
         mark = "✅" if captain.player_id in state.checked_in_ids else "⏳"
         rows.append(f"{mark} 👑 {player_mention(captain.discord_user_id)} ({captain.rating_label})")
+    timeout_text = (
+        "When time expires, these captains stay and the draft starts. Missed picks are auto-picked."
+        if state.keep_captains_on_timeout
+        else "A captain who doesn't confirm is replaced by the next player in line."
+    )
     box.add_item(
         TextDisplay(
-            "Captains: press **I'm here** to start the player draft. A captain who doesn't is "
-            "replaced by the next player in line.\n" + "\n".join(rows)
+            "Captains: press **I'm here** to start the player draft. "
+            + timeout_text
+            + "\n"
+            + "\n".join(rows)
         )
     )
     box.add_item(
@@ -260,6 +278,37 @@ def _team_confirm(state: BoardState, box: Container[Any]) -> None:
             RouteButton(
                 "teams_ready", state.match_id, label="Teams ready", style=ButtonStyle.success
             )
+        )
+    )
+    _hero_section(state, box)
+
+
+def _hero_section(state: BoardState, box: Container[Any]) -> None:
+    """From the coinflip until the hero draft starts: who drafts heroes for each team, and who
+    has asked to. The captain answers privately (Hero draft). Nobody's preferences show here."""
+    if not state.hero_draft or state.is_scrim:
+        return
+    rows = []
+    for team in ("A", "B"):
+        drafter = acting_line(state.players, team, "pick")
+        if drafter is None:
+            continue
+        who = f"**{drafter.name}**" + (" (captain)" if drafter.is_captain else "")
+        asking = state.hero_asking.get(team, ())
+        asked = f" · asked: {', '.join(asking)}" if asking else ""
+        rows.append(f"{state.team_name(team)}: {who}{asked}")
+    box.add_item(
+        TextDisplay(
+            f"{HERO_DRAFTER_EMOJI} **Hero draft**\n"
+            + "\n".join(rows)
+            + "\n-# Anyone can ask to ban and pick their team's heroes; the captain picks one "
+            "or keeps it. **Heroes** below sets the three you'd like to play, privately."
+        )
+    )
+    box.add_item(
+        ActionRow(
+            RouteButton("hero_request", state.match_id, label="Ask to draft heroes"),
+            RouteButton("hero_decide", state.match_id, label="Hero draft (captains)"),
         )
     )
 
@@ -332,6 +381,7 @@ def _coinflip(state: BoardState, box: Container[Any]) -> None:
         lines.append(f"{state.captains.get(loser, 'Their captain')}, choose your preference:")
     box.add_item(TextDisplay("\n".join(lines)))
     box.add_item(coin_buttons("coin_choice", state.match_id, state.coinflip_options))
+    _hero_section(state, box)
 
 
 def _next_up(state: BoardState) -> str:
@@ -416,8 +466,9 @@ def _captains_block(state: BoardState, *, final: bool) -> list[str]:
     rows = [f"{style.CAPTAIN_EMOJI} **Captains**"]
     for team in state.side_order:
         emoji = style.side_emoji(state.side_of(team))
-        captain = _captain_line(state, team)
-        name = captain.name if captain else "-"
+        # Whoever bans and picks the team's heroes: the captain, or the teammate they chose.
+        captain = acting_line(state.players, team, "pick")
+        name = f"{_mark(captain)}{captain.name}".removeprefix("👑 ") if captain else "-"
         if not final and team == state.acting_team and captain is not None:
             # Bebot's "@Pike ban a hero!". Board mentions never ping, but they stand out.
             timer = "" if state.on_hold else style.countdown(state.deadline_at)
@@ -456,7 +507,7 @@ def _draft_teams(state: BoardState) -> str:
         if not lines:
             continue
         side = state.side_of(team)
-        names = ", ".join(f"{'👑 ' if line.is_captain else ''}{line.name}" for line in lines)
+        names = ", ".join(f"{_mark(line)}{line.name}" for line in lines)
         blocks.append(f"{style.side_emoji(side)} **{state.team_name(team)}**: {names}")
     return "\n".join(blocks)
 
@@ -551,37 +602,46 @@ def _lobby_code(state: BoardState, box: Container[Any]) -> None:
     )
 
 
-def _in_progress(state: BoardState, box: Container[Any]) -> None:
-    if state.api_lobby and not state.api_started:
+def _in_progress(state: BoardState, box: Container[Any], *, compact: bool = False) -> None:
+    """`compact` is for a board that would otherwise pass Discord's 40 components, such as the
+    bot's lobby waiting to start with the most sub requests open: the draft's name, GIF and
+    GLHF go, and the hosting text and Start button share the code's and the report's rows."""
+    hosting = state.api_lobby and not state.api_started
+    if hosting and not compact:
         # The bot's lobby often arrives the moment the draft ends, before anyone saw its
         # name, GIF and GLHF: they stay up while the players join, until a captain starts it.
         _draft_end(state, box, summary=False)
-    box.add_item(TextDisplay(f"### Lobby code: `{state.lobby_code}`"))
-    if state.api_lobby and not state.api_started:
+    code = f"### Lobby code: `{state.lobby_code}`"
+    start: list[RouteButton] = []
+    if hosting:
         leaves = (
             f" The bot leaves the lobby <t:{int(state.api_leaves_at.timestamp())}:R>."
             if state.api_leaves_at
             else ""
         )
-        box.add_item(
-            TextDisplay(
-                "The bot is hosting. Join with the code and sit on your team's side, then a "
-                f"captain presses Start match.{leaves}"
-            )
+        hosting_text = (
+            "The bot is hosting. Join with the code and sit on your team's side, then a "
+            f"captain presses Start match.{leaves}"
         )
-        box.add_item(
-            ActionRow(
-                RouteButton(
-                    "api_start", state.match_id, label="Start match", style=ButtonStyle.success
-                )
-            )
+        start_button = RouteButton(
+            "api_start", state.match_id, label="Start match", style=ButtonStyle.success
         )
+        if compact:
+            box.add_item(TextDisplay(f"{code}\n{hosting_text}"))
+            start.append(start_button)
+        else:
+            box.add_item(TextDisplay(code))
+            box.add_item(TextDisplay(hosting_text))
+            box.add_item(ActionRow(start_button))
+    else:
+        box.add_item(TextDisplay(code))
     box.add_item(Separator())
     box.add_item(TextDisplay(_final_draft_summary(state)))
     box.add_item(Separator())
     box.add_item(TextDisplay("Captains: when the game ends, press the team that won."))
     box.add_item(
         ActionRow(
+            *start,
             *[
                 RouteButton(
                     "report_open",
@@ -591,7 +651,7 @@ def _in_progress(state: BoardState, box: Container[Any]) -> None:
                     style=ButtonStyle.primary,
                 )
                 for team in ("A", "B")
-            ]
+            ],
         )
     )
     if state.deadline_at is not None:
@@ -888,7 +948,20 @@ def _strip_buttons(box: Container[Any], start: int) -> None:
             box.remove_item(item)
 
 
+class BoardTooLarge(ValueError):
+    """The board has more than Discord's 40 components even in its compact form. Rendering it
+    again can't help, so the worker fails it at once instead of retrying it."""
+
+
 def render_board(state: BoardState) -> LayoutView:
+    view = _board_view(state, compact=False) or _board_view(state, compact=True)
+    if view is None:
+        raise BoardTooLarge(f"Match #{state.match_id}'s board is over 40 components")
+    return view
+
+
+def _board_view(state: BoardState, *, compact: bool) -> LayoutView | None:
+    """The board, or None if it doesn't fit in one message."""
     box: Container[Any] = Container(accent_colour=_accent(state))
     header = _header(state)
     if header:
@@ -896,6 +969,8 @@ def render_board(state: BoardState) -> LayoutView:
     start = len(box.children)
     if state.is_scrim and state.status == Status.VOIDED:
         _stopped(state, box)
+    elif state.status == Status.IN_PROGRESS:
+        _in_progress(state, box, compact=compact)
     else:
         _SECTIONS[state.status](state, box)
     # A result can still come in while a sub is on the way: the game may have ended anyway.
@@ -912,10 +987,16 @@ def render_board(state: BoardState) -> LayoutView:
         footer.append(RouteButton("sub_open", state.match_id, label="Request a sub"))
     if state.can_swap and state.swap is None and not state.on_hold:
         footer.append(RouteButton("swap_open", state.match_id, label="Swap players"))
+    if state.hero_draft and not state.is_scrim:
+        # One button that never changes through the hero draft, so the grid never moves for it.
+        footer.append(RouteButton("heroes_open", state.match_id, label="Heroes"))
     if footer:
         box.add_item(ActionRow(*footer))
     view = LayoutView(timeout=None)
-    view.add_item(box)
+    try:
+        view.add_item(box)
+    except ValueError:  # discord.py refuses a view over 40 components.
+        return None
     return view
 
 

@@ -308,6 +308,7 @@ def match(row: Match) -> JSON:
         ),
         "sub_requests": _sub_requests(row),
         "swap_open": row.status in swaps.SWAPPABLE and live,
+        "hero_draft": row.hero_draft_captains,
         "swaps": _swaps(row),
         "text_channel_id": snowflake(text.discord_id if text else None),
         "script": script.body if script else {},

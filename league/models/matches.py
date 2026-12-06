@@ -108,6 +108,16 @@ class Match(models.Model):
     coinflip_winner = models.CharField(max_length=1, choices=Team.choices, blank=True)
     coinflip_winner_choice = models.CharField(max_length=12, blank=True)
     coinflip_loser_choice = models.CharField(max_length=12, blank=True)
+    # Hero draft captains (the Hero draft captains runtime setting), read once when the player
+    # draft ends. A teammate the captain approved bans and picks heroes for their team instead of
+    # the captain. Empty: the captain does. Only ever read through `hero_drafter_of`.
+    hero_draft_captains = models.BooleanField(default=False)
+    hero_captain_a = models.ForeignKey(
+        "league.Player", null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+    )
+    hero_captain_b = models.ForeignKey(
+        "league.Player", null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+    )
     lobby_code = models.CharField(max_length=32, blank=True)
     lobby_code_host = models.ForeignKey(
         "league.Player", null=True, blank=True, on_delete=models.PROTECT, related_name="+"
@@ -208,6 +218,32 @@ class Match(models.Model):
         return self.participants.select_related("player").get(
             team=team, is_captain=True, removed_reason=""
         )
+
+    def hero_captain_id(self, team: str) -> int | None:
+        """The approved hero captain for `team`, as stored. Use `hero_drafter_of` to act on it."""
+        return self.hero_captain_a_id if team == "A" else self.hero_captain_b_id
+
+    def set_hero_captain(self, team: str, player_id: int | None) -> str:
+        """Point `team`'s hero draft at a teammate, or back at the captain (None). Returns the
+        field changed, for `bump`."""
+        field = "hero_captain_a" if team == "A" else "hero_captain_b"
+        setattr(self, f"{field}_id", player_id)
+        return field
+
+    def hero_drafter_of(self, team: str) -> Player:
+        """Who bans and picks heroes for `team`: the approved hero captain while they're still
+        active on that team, otherwise the captain. Swaps, subs and removals need no clean-up to
+        stay right, as a hero captain who has left the team simply stops counting."""
+        hero_id = self.hero_captain_id(team) if self.hero_draft_captains else None
+        if hero_id is not None:
+            seat = (
+                self.participants.select_related("player")
+                .filter(player_id=hero_id, team=team, is_active=True, removed_reason="")
+                .first()
+            )
+            if seat is not None:
+                return seat.player
+        return self.captain_of(team).player
 
     def require_participant(self, player: Player) -> MatchParticipant:
         participant = self.participants.filter(player=player, is_active=True).first()
