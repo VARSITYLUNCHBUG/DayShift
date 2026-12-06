@@ -130,6 +130,62 @@ def test_with_nobody_left_to_ask_the_draft_starts(voting: Match, clock: Clock) -
     assert fresh(match).status == Status.PLAYER_DRAFT
 
 
+@pytest.mark.parametrize("confirmed", [0, 1])
+def test_keep_captains_starts_draft_then_auto_picks(
+    voting: Match, clock: Clock, confirmed: int
+) -> None:
+    runtime.update(voting.community, keep_captains_on_timeout=True)
+    match = vote_only(voting)
+    captains = dict(match.participants.filter(is_captain=True).values_list("team", "player_id"))
+    if confirmed:
+        lobby.check_in(match.pk, match.captain_of("A").player)
+    clock.advance(59)
+    deadlines.tick()
+    assert fresh(match).status == Status.CAPTAIN_CHECKIN
+    clock.advance(2)
+    deadlines.tick()
+    match = fresh(match)
+    assert match.status == Status.PLAYER_DRAFT
+    assert (
+        dict(match.participants.filter(is_captain=True).values_list("team", "player_id"))
+        == captains
+    )
+    assert not match.participants.filter(missed_checkin=True).exists()
+    assert match.deadline_at is not None
+    clock.advance((match.deadline_at - clock.now()).total_seconds() + 1)
+    deadlines.tick()
+    match = fresh(match)
+    assert match.step_index > 0
+    assert match.participants.exclude(team="").count() > 2
+    assert (
+        dict(match.participants.filter(is_captain=True).values_list("team", "player_id"))
+        == captains
+    )
+
+
+def test_keep_captains_still_starts_early_when_both_confirm(voting: Match) -> None:
+    runtime.update(voting.community, keep_captains_on_timeout=True)
+    match = vote_only(voting)
+    lobby.check_in(match.pk, match.captain_of("A").player)
+    assert fresh(match).status == Status.CAPTAIN_CHECKIN
+    lobby.check_in(match.pk, match.captain_of("B").player)
+    assert fresh(match).status == Status.PLAYER_DRAFT
+
+
+def test_keep_captains_board_explains_timeout_and_web_toggle(voting: Match) -> None:
+    from league.admin import RuntimeSettingsForm
+
+    form = RuntimeSettingsForm(instance=runtime.of(voting.community))
+    assert "keep_captains_on_timeout" in form.fields
+    runtime.update(voting.community, keep_captains_on_timeout=True)
+    match = vote_only(voting)
+    text = _texts(render_board(boards.board_state(match.pk)))
+    assert "I'm here" in text
+    assert "these captains stay" in text
+    assert "auto-picked" in text
+    assert "replaced" not in text
+
+
 def test_the_board_shows_the_check_in(voting: Match) -> None:
     match = vote_only(voting)
     lobby.check_in(match.pk, match.captain_of("A").player)
@@ -410,6 +466,28 @@ def test_players_are_shared_out_as_evenly_as_ten_an_image_allows(
     parts = split(rows)
     assert [len(part) for part in parts] == groups
     assert [row for part in parts for row in part] == rows  # Everyone, in order, once.
+
+
+def test_the_channel_posts_the_lowest_first_and_the_top_players_last() -> None:
+    """The channel opens on its newest message, so that one holds the top players, and #1 is
+    at the very bottom of it."""
+    from bot.renderers.leaderboard_image import PER_IMAGE, posting_order, slots
+
+    rows = [leaderboards.Row(i, i, f"P{i}", 2000 - i, 1, 1) for i in range(1, 24)]
+    groups = posting_order(rows)
+    assert [[row.rank for row in group] for group in groups] == [
+        list(range(17, 24)),
+        list(range(9, 17)),
+        list(range(1, 9)),
+    ]
+    top = slots(groups[-1])
+    assert len(top) == PER_IMAGE and top[-1] is not None and top[-1].rank == 1
+    # A short image leaves its spare rows at the top, so the rows run on from the one above.
+    lowest = slots(groups[0])
+    assert lowest[: PER_IMAGE - 7] == [None] * (PER_IMAGE - 7)
+    assert [row.rank for row in lowest if row is not None] == list(range(23, 16, -1))
+    out = pages(rows, "Rating", "Season 1", timezone.now())
+    assert "Lowest first" in page_text(out[-1][0])
 
 
 def test_an_empty_leaderboard_is_still_one_image() -> None:

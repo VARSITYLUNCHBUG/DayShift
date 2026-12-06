@@ -51,6 +51,9 @@ API_KINDS = frozenset({"create_api_lobby", "fetch_api_match_id", "check_match_ap
 # Replaced board and grid messages: deleted one at a time, which keeps them inside Discord's delete
 # bucket, in a lane of their own so the board never waits on them.
 DELETE_KINDS = frozenset({"delete_message"})
+# Hero preference digests: DMs to whoever drafts heroes, merged a few seconds after a change. In a
+# lane of their own so a 40 s hero turn's board never waits on a DM.
+HERO_KINDS = frozenset({"hero_digest"})
 
 
 def cancel_voice_setup(match_id: int) -> None:
@@ -72,9 +75,9 @@ def lane_key(match_id: int | None, lane: str, kind: str, community_id: int) -> L
     """Which effects must run in order with this one.
 
     A match's voice setup, moves and cleanup have a separate ordered lane, and so do its
-    deadlock-api calls and the deletes of its replaced messages; its other effects share the
-    main match lane, scrims included. Work
-    outside a match runs in the lane it names (a server's staff alerts, say), or else one lane
+    deadlock-api calls, the deletes of its replaced messages and its hero digests; its other
+    effects share the main match lane, scrims included. Work outside a match runs in the lane it
+    names (a server's staff alerts, say), or else one lane
     per kind and server, so a queue panel that keeps failing in one server never holds up
     another server or another kind of work.
     """
@@ -85,6 +88,8 @@ def lane_key(match_id: int | None, lane: str, kind: str, community_id: int) -> L
             return f"api:{match_id}"
         if kind in DELETE_KINDS:
             return f"deletes:{match_id}"
+        if kind in HERO_KINDS:
+            return f"heroes:{match_id}"
         return match_id
     return lane or f"{kind}:{community_id}"
 
@@ -96,10 +101,11 @@ def lane_of(effect: OutboxEffect) -> Lane:
 def _lane_filter(match_id: int | None, lane: str, kind: str, community_id: int) -> Q:
     """The effects in the same lane as this one, as a query (the database form of `lane_key`)."""
     if match_id is not None:
-        for kinds in (VOICE_KINDS, API_KINDS, DELETE_KINDS):
+        for kinds in (VOICE_KINDS, API_KINDS, DELETE_KINDS, HERO_KINDS):
             if kind in kinds:
                 return Q(match_id=match_id, kind__in=kinds)
-        return Q(match_id=match_id) & ~Q(kind__in=VOICE_KINDS | API_KINDS | DELETE_KINDS)
+        own_lanes = VOICE_KINDS | API_KINDS | DELETE_KINDS | HERO_KINDS
+        return Q(match_id=match_id) & ~Q(kind__in=own_lanes)
     if lane:
         return Q(match_id__isnull=True, lane=lane)
     return Q(match_id__isnull=True, lane="", kind=kind, community_id=community_id)

@@ -112,6 +112,17 @@ def _require_acting_captain(match: Match, step: PlanStep, team: str, player: Pla
         raise NotAllowed(copy.not_your_turn(step.action))
 
 
+def _require_hero_drafter(match: Match, step: PlanStep, team: str, player: Player) -> None:
+    """Heroes are banned and picked by whoever drafts heroes for the team: the captain, or the
+    teammate they handed it to. Exactly one person, so two can't race for a turn."""
+    drafter = match.hero_drafter_of(team)
+    if drafter.pk == player.pk:
+        return
+    if match.hero_draft_captains and match.captain_of(team).player_id == player.pk:
+        raise NotAllowed(f"**{drafter.display_name}** drafts heroes for your team.")
+    raise NotAllowed(copy.not_your_turn(step.action))
+
+
 # --- Player draft ----------------------------------------------------------------------------
 
 
@@ -194,6 +205,10 @@ def begin_coinflip(match: Match, mode: DraftMode) -> None:
     match.coinflip_winner = coin_flip_team(match.rng_seed, "coinflip")
     match.coinflip_winner_choice = ""
     match.coinflip_loser_choice = ""
+    # Read once, here: turning the setting on or off never changes a match already past it.
+    from league.services import runtime
+
+    match.hero_draft_captains = runtime.of(match.community_id).hero_captains
     transition(
         match,
         Status.COINFLIP,
@@ -201,7 +216,11 @@ def begin_coinflip(match: Match, mode: DraftMode) -> None:
         deadline_at=seconds_from_now(mode.champion_draft.coinflip_seconds),
     )
     match.save_transition(
-        "step_index", "coinflip_winner", "coinflip_winner_choice", "coinflip_loser_choice"
+        "step_index",
+        "coinflip_winner",
+        "coinflip_winner_choice",
+        "coinflip_loser_choice",
+        "hero_draft_captains",
     )
     add_effect(
         match.community, "create_team_voice", match=match, dedupe_key=f"team_voice:{match.pk}"
@@ -387,7 +406,10 @@ def begin_champion_draft(
         "step_index",
     )
     if match.kind == MatchKind.RANKED:  # A scrim's channel is public: no notices there.
-        first = match.captain_of(match.champion_first_pick).player
+        from league.services import hero_draft
+
+        hero_draft.lapse_pending(match)  # Who drafts heroes is locked from here.
+        first = match.hero_drafter_of(match.champion_first_pick)
         add_effect(
             match.community,
             "ping",
@@ -428,7 +450,7 @@ def choose_champion(
     mode = match.mode
     step = _current_step(match, mode, step_index)
     team = _acting_team(match, step)
-    _require_acting_captain(match, step, team, captain)
+    _require_hero_drafter(match, step, team, captain)
     if champion_id not in available_champions(match):
         name = Champion.objects.filter(pk=champion_id).values_list("name", flat=True).first()
         raise InvalidAction(copy.hero_taken(name) if name else "That hero isn't available.")
@@ -459,7 +481,7 @@ def choose_random_champion(
     mode = match.mode
     step = _current_step(match, mode, step_index)
     team = _acting_team(match, step)
-    _require_acting_captain(match, step, team, captain)
+    _require_hero_drafter(match, step, team, captain)
     champion = auto_champion(available_champions(match), match.rng_seed, step.index)
     _record(
         match,
