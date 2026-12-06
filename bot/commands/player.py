@@ -186,9 +186,7 @@ async def resolve_steam(text: str) -> int:
     return account
 
 
-@app_commands.command(
-    name="link", description="Link a Steam account (optional; you can link several)"
-)
+@app_commands.command(name="link", description="Link your Steam account")
 @app_commands.describe(account="Profile link, SteamID64 or friend code")
 async def link_command(interaction: Interaction[Any], account: str) -> None:
     async def run() -> None:
