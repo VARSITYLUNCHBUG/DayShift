@@ -23,6 +23,9 @@ const LABELS: Record<Action, string> = {
   ban: "Ban",
   coinflip: "Choose a side (coinflip)",
   teams_ready: "Confirm the teams",
+  hero_request: "Ask to draft heroes",
+  hero_decide: "Choose who drafts heroes (captain)",
+  wish: "Set hero preferences",
   swap: "Offer a player swap",
   accept_swap: "Accept the swap",
   decline_swap: "Decline the swap",
@@ -69,6 +72,16 @@ export function validActions(match: Match): ActionChoice[] {
   };
   const live = active(match);
   const caps = ids(captains(match));
+  // Hero draft captains: asking and deciding until the hero draft starts, preferences until it ends.
+  const addHeroes = (deciding: boolean) => {
+    if (!match.heroDraft) return;
+    const onTeams = live.filter((p) => p.team !== null);
+    if (deciding) {
+      add("hero_request", ids(onTeams.filter((p) => !p.isCaptain)));
+      add("hero_decide", caps);
+    }
+    add("wish", ids(onTeams));
+  };
 
   // On hold (an open sub), the league refuses the phase's own actions until the sub is settled.
   switch (match.onHold ? null : match.status) {
@@ -86,12 +99,15 @@ export function validActions(match: Match): ActionChoice[] {
       break;
     case "coinflip":
       add("coinflip", turn);
+      addHeroes(true);
       break;
     case "team_confirm":
       add("teams_ready", turn.length ? turn : caps);
+      addHeroes(true);
       break;
     case "champion_draft":
       add(wanted === "ban" ? "ban" : "pick", turn);
+      addHeroes(false);
       break;
     case "lobby_code":
       if (wanted === "api_lobby") add("api_lobby", []);
@@ -182,6 +198,10 @@ export function argsFor(action: Action, match: Match, actor: PlayerRef | null): 
       return { reason: "dev" };
     case "approve_sub":
       return { approve: true };
+    case "hero_decide":
+      return { player_id: null };
+    case "wish":
+      return { heroes: ["haze", "seven", "infernus"] };
     case "invite_sub":
       return { invitee: "queued:1" };
     default:

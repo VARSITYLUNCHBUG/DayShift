@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 from django.db import transaction
@@ -255,6 +256,28 @@ def seed_player(
 
 
 @transaction.atomic
+def seed_player_exact(
+    season: Season,
+    player: Player,
+    mu: Decimal,
+    sigma: Decimal,
+    *,
+    key: str,
+    actor: Player | None,
+    reason: str,
+) -> RatingEvent:
+    """Set a player's starting skill and uncertainty, as the rating cutover does. `key` makes it
+    safe to run again: a seed already written under it is returned, not repeated. Doesn't redraw
+    the leaderboard, so a batch asks once at the end."""
+    existing = RatingEvent.objects.filter(run__idempotency_key=key).first()
+    if existing is not None:
+        return existing
+    row = _rating_row(season, player.pk)
+    adjustment = ALGO.seed_exact(state_of(season, row), mu, sigma, params_for(season))
+    return _adjust(season, row, adjustment, RunKind.SEED, actor, reason, key=key, redraw=False)
+
+
+@transaction.atomic
 def adjust_player(
     season: Season, player: Player, delta: int, actor: Player | None, reason: str
 ) -> RatingEvent:
@@ -273,11 +296,16 @@ def _adjust(
     kind: str,
     actor: Player | None,
     reason: str,
+    *,
+    key: str | None = None,
+    redraw: bool = True,
 ) -> RatingEvent:
     created_at = now()
-    count = RatingRun.objects.filter(season=season, kind=kind).count()
+    if key is None:
+        count = RatingRun.objects.filter(season=season, kind=kind).count()
+        key = f"{kind}:{season.pk}:{row.player_id}:{count + 1}"
     run = RatingRun.objects.create(
-        idempotency_key=f"{kind}:{season.pk}:{row.player_id}:{count + 1}",
+        idempotency_key=key,
         kind=kind,
         season=season,
         algo_version=ALGO_VERSION,
@@ -288,9 +316,10 @@ def _adjust(
     after = adjustment.applied_to(state_of(season, row))
     _store(row, after)
     row.save(update_fields=["rating", "mu", "sigma"])
-    from league.services import leaderboards
+    if redraw:
+        from league.services import leaderboards
 
-    leaderboards.request(season.community)
+        leaderboards.request(season.community)
     return RatingEvent.objects.create(
         run=run,
         season=season,

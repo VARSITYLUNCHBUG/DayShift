@@ -169,8 +169,8 @@ def pick_gif(seed: int, gifs: Sequence[str]) -> str | None:
 
 
 def first_pick_team(rating_a: int, rating_b: int, seed: int) -> str:
-    """Which team, A or B, makes the first player pick: the lower-rated captain's. A tie is a
-    seeded coin flip."""
+    """Which team, A or B, makes the first player pick: the captain with the lower shown rating.
+    A tie is a seeded coin flip."""
     if rating_a == rating_b:
         return coin_flip_team(seed, "first-pick:")
     return "A" if rating_a < rating_b else "B"
