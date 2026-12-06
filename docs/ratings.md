@@ -51,7 +51,8 @@ awards switch at `placement_games` rated matches instead.
 
 All the values live in each season's `rating_params`, over the defaults, and are fixed once the
 season has rated a match. Start a new season with fresh ratings with the **Start the next season**
-action on the server's row in the admin, which asks for any new values as JSON. Or from a shell:
+action on the server's row in the admin, which shows every value as a field filled in with the
+defaults ([Rating settings](admin.md#rating-settings)). Or from a shell:
 
 ```bash
 uv run python manage.py start_season --params '{"beta": 3.5}'
@@ -153,15 +154,50 @@ correction, so a rescore or a void puts them right by itself. Turning **Interim 
 then on. The start points and K-factor are runtime settings; changing them rebuilds the points as
 if they had always applied.
 
+## The rating cutover
+
+The planned way off NeatQueue: everyone starts a new season on an OpenSkill rating worked out from
+their public Deadlock match stats.
+
+1. **Set the deadline.** Set **Rating link deadline** in
+   [Runtime settings](admin.md#runtime-settings) and ask players to `/link` their Steam account by
+   then. The first account a player linked counts as their main.
+2. **Stats are fetched.** When the deadline passes, a cutover appears under **Rating cutovers** in
+   the admin, with everyone in the league. The bot asks deadlock-api for each main account's
+   public stats over the 90 days before the deadline (normal mode, ranked and unranked), in batches
+   it paces to deadlock-api's limits. Nobody's rank or badge is ever used. A staff alert says when
+   the preview is ready.
+3. **The formula.** For each player with at least 20 matches: their win rate (pulled towards 50%,
+   so a lucky few games don't count for much), KDA, and damage, souls and objective damage per
+   minute are each compared with the other players here, weighted (win rate 0.35, KDA 0.20, damage
+   0.20, souls 0.15, objectives 0.10), and added up into one score. The score sets the starting
+   skill around the usual start (3 skill points per standard deviation, at most 6 either way); the
+   more matches behind it, the less uncertain the rating starts.
+4. **Look it over.** The cutover's page lists each player's NeatQueue points, rating now and the
+   rating they'd start at, and why. Change the weights, the spread or the minimum matches and save
+   to recompute, with no new fetches. **Fetch again for players with no stats** retries anyone
+   whose history was hidden or missing, after they've opened it. **Download the preview as CSV**
+   exports it.
+5. **Confirm.** **Confirm cutover** opens a new season with everyone seeded, turns the NeatQueue
+   points off and redraws the leaderboard. Players without a link, without stats or with too few
+   matches start at the default. It's refused while a ranked match is live. Seeded players still
+   play their 10 placement matches, so a seed that's off corrects itself.
+
+These are public matchmaking stats, so they measure general Deadlock skill, not how someone does
+in PUGs here, and the scale is relative to this server's players. Coverage depends on what
+deadlock-api has seen. To start again, cancel the cutover and set a new deadline.
+
 ## Leaderboard
 
-`#leaderboard` shows everyone in the league as images, highest first: rank, rating (points during
-the interim), wins and losses, and win rate. Everyone in the league means anyone with a rating this
+`#leaderboard` shows everyone in the league as images, lowest first, so the channel's last
+message holds the top players with #1 at its very bottom: rank, rating (points during the
+interim), wins and losses, and win rate. Everyone in the league means anyone with a rating this
 season, a NeatQueue import or any match here, so a player who hasn't played yet is listed at the
 start rating; an admin login that never joined isn't.
 
 Each image holds up to ten players, and players are shared out evenly, so 23 players are three
-images of 8, 8 and 7. Every image is the same size. The bot redraws them after every result,
+images of 7, 8 and 8, posted in that order with the top eight last. Every image is the same size,
+and a short one leaves its empty rows at the top so the rows run on from the image above. The bot redraws them after every result,
 correction and rating change, and every hour, editing its messages in place: posting more if the
 league grows and deleting any it no longer needs.
 

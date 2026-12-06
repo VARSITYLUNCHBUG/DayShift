@@ -80,3 +80,16 @@ async def steam(request: web.Request) -> web.Response:
     rows = sim_of(request).deadlock_api.steam(ids)
     sim_of(request).log.add("deadlock_api", method=request.method, path=request.path, status=200)
     return web.json_response(rows)
+
+
+@routes.get(f"{PREFIX}/players/hero-stats")
+async def hero_stats(request: web.Request) -> web.Response:
+    """Public stats per hero for `?account_ids=1,2`, for the rating cutover. Made up, the same
+    for an account every time; the time window and game mode are accepted and ignored."""
+    try:
+        ids = account_ids(request.query.get("account_ids", ""))
+    except ControlError as exc:
+        return _reply(request, {"error": exc.error}, 400)
+    rows = sim_of(request).deadlock_api.hero_stats(ids)
+    sim_of(request).log.add("deadlock_api", method=request.method, path=request.path, status=200)
+    return web.json_response(rows)

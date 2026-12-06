@@ -3,7 +3,6 @@ the NeatQueue import and the ledger check all run through the services, not raw 
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 import pytest
@@ -258,19 +257,21 @@ def test_seasons_start_through_the_server_action(host: Client, league: Community
     assert page.status_code == 200
     assert f"This closes <strong>{first.name}</strong>" in page.content.decode()
 
-    refused = host.post("/admin/league/community/", {**action, "confirm": "yes", "params": "[1]"})
-    assert "Give an object" in refused.content.decode()
-    unknown = host.post(
-        "/admin/league/community/", {**action, "confirm": "yes", "params": '{"nope": 1}'}
+    form = page.context["form"]
+    defaults = {name: form[name].value() for name in form.fields}
+    refused = host.post(
+        "/admin/league/community/",
+        {**action, **defaults, "confirm": "yes", "tiers": "Gold 18, Bronze 0"},
     )
-    assert "Unknown rating parameters: nope" in unknown.content.decode()
+    assert "List tiers from the lowest floor up." in refused.content.decode()
     assert Season.objects.open_for(league).pk == first.pk
 
     done = host.post(
-        "/admin/league/community/", {**action, "confirm": "yes", "params": '{"beta": 3.5}'}
+        "/admin/league/community/", {**action, **defaults, "confirm": "yes", "beta": "3.5"}
     )
     assert done.status_code == 302
     second = Season.objects.open_for(league)
+    # Only what differs from the defaults is stored.
     assert second.number == 2 and second.rating_params == {"beta": 3.5}
     first.refresh_from_db()
     assert first.ended_at is not None
@@ -381,11 +382,11 @@ def test_interim_games_agree_with_the_record_and_times_say_utc(
 
 
 def test_saving_a_mode_says_which_version_it_made(host: Client, league: Community) -> None:
-    current = league.active_mode
+    # Built-in modes are read-only in the admin, so this edits a server's own copy.
+    current = modes.publish({**league.active_mode.body, "slug": "house_rules"})
     url = f"/admin/league/draftmodeversion/{current.pk}/change/"
     data = _form_data(host.get(url))
-    body = {**current.body, "name": "Renamed"}
-    data["body"] = json.dumps(body)
+    data["name"] = "Renamed"
     done = host.post(url, data, follow=True).content.decode()
     newer = DraftModeVersion.objects.get(slug=current.slug, version=current.version + 1)
     assert f"Saved as {newer.slug} v{newer.version}." in done
@@ -393,7 +394,7 @@ def test_saving_a_mode_says_which_version_it_made(host: Client, league: Communit
     same = host.post(f"/admin/league/draftmodeversion/{newer.pk}/change/", data, follow=True)
     assert "Nothing changed" in same.content.decode()
     # "Save and continue editing" opens the version the save made.
-    data["body"] = json.dumps({**body, "name": "Renamed again"})
+    data["name"] = "Renamed again"
     kept = host.post(url, {**data, "_continue": "1"})
     newest = DraftModeVersion.objects.get(slug=current.slug, version=newer.version + 1)
     assert kept.url == f"/admin/league/draftmodeversion/{newest.pk}/change/"
