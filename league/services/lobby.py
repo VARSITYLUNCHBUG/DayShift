@@ -451,8 +451,10 @@ def on_checkin_timeout(match: Match) -> None:
 
 def begin_player_draft(match: Match, source: str) -> None:
     mode = match.mode
-    rating_a = match.season.strength_of(match.captain_of("A").player_id)
-    rating_b = match.season.strength_of(match.captain_of("B").player_id)
+    # The rating players see, not the skill estimate behind it: "the lower-rated captain picks
+    # first" has to hold for what's on the board and the leaderboard.
+    rating_a, _ = match.season.rating_of(match.captain_of("A").player_id)
+    rating_b, _ = match.season.rating_of(match.captain_of("B").player_id)
     match.player_first_pick = first_pick_team(rating_a, rating_b, match.rng_seed)
     match.step_index = 0
     transition(
@@ -701,6 +703,10 @@ def swap_player(match: Match, leaving: MatchParticipant, in_player: Player, *, r
         community, "grant_access", {"discord_user_id": in_player.discord_user_id}, match=match
     )
     _gather(match, in_player, sub=True)
+    from league.services import hero_draft
+
+    # A sub never inherits a hero captaincy: the team's captain drafts heroes again.
+    hero_draft.players_moved(match, [leaving.player_id])
     render_board(match)
     render_queue(community)
 

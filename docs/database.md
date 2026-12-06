@@ -9,7 +9,7 @@ the services around the database, and [Ratings](ratings.md#the-ledger) the ratin
 | Ratings | `seasons`, `player_ratings`, `rating_runs`, `rating_events`, `interim_ratings` and `interim_points_changes` (the NeatQueue interim, rebuilt from the import) |
 | Champions and config | `champions`, `draft_mode_versions`, `communities`, `runtime_settings`, `community_role_grants` |
 | Queue | `queue_entries` |
-| Matches | `matches`, `match_participants`, `match_resources`, `match_transitions`, `draft_actions`, `captain_votes`, `sub_requests`, `sub_offers`, `early_leaves`, `player_swaps` |
+| Matches | `matches`, `match_participants`, `match_resources`, `match_transitions`, `draft_actions`, `captain_votes`, `sub_requests`, `sub_offers`, `early_leaves`, `player_swaps`, `hero_captain_requests` (who asked to draft heroes, and the captain's answer), `hero_wishes` (each player's up to three ranked hero preferences, private to their team) |
 | Results | `result_submissions`, `match_results`, `match_awards`, `scoreboard_reads`, `player_match_stats`, `player_aliases`, `api_match_checks` |
 | Operations | `penalties`, `strike_adjustments`, `captain_overrides`, `staff_alerts`, `outbox_effects` |
 | Bebot's tools | `prio_entries`, `channel_pings` (scrims are `matches` with `kind = scrim`) |
