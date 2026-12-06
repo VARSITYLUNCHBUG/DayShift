@@ -136,21 +136,27 @@ def _reload(match_id: int) -> Match:
 async def _notice(
     env: Env, text: str, *, user_ids: Iterable[int] = (), role_ids: Iterable[int] = ()
 ) -> int:
-    """Post a message about the flow. It stays until the match moves on, with the board below it.
+    """Post a message about the flow. It stays until the match moves on.
 
-    The board moves in its own effect, so a failed move can't retry this and ping people twice.
+    The board isn't moved below it at once: a notice or two under the board leaves it in view, so
+    it's edited where it is, and the notice counts towards a move as chat does
+    (`effects.record_notice`). A move is its own effect anyway, so a failed one can't retry this
+    and ping people twice.
     """
     message_id = await env.gateway.send_text(
         await _text_channel(env), text, user_ids=user_ids, role_ids=role_ids
     )
     await db(effects.record_notice, env.match_id, message_id)
-    await db(_request_board, env.match_id)
     return message_id
 
 
 READY_PING_TEXT = (
     "your lobby is ready. Press **Ready** on the board below, and wait in the Waiting Room."
 )
+
+
+def _slowmode(community_id: int) -> int:
+    return runtime.of(community_id).match_chat_slowmode_seconds
 
 
 def _open_voice(community_id: int) -> bool:
@@ -188,6 +194,7 @@ async def create_lobby(env: Env) -> None:
             members,
             await db(_match_staff_roles, community.pk),
             viewer_role_ids=_viewer_roles(env),
+            slowmode_seconds=await db(_slowmode, community.pk),
         )
         await db(effects.record_resource, env.match_id, ResourceKind.TEXT, text_id)
     # No lobby voice of its own: the Waiting Room is the lobby until teams have their channels.
@@ -447,11 +454,14 @@ async def _render_board(
     if channel_id is None or state is None:
         raise Skip("Lobby channel isn't up yet; creating it renders the board.")
     resources = live
+    messages = _match_flow(resources, channel_id)
+    if bottom is None and messages.board_id is not None:
+        bottom = await _board_in_view(env, messages)
     try:
         reposted = await flow.render(
             env.gateway,
             _MatchFlowStore(env.match_id),
-            _match_flow(resources, channel_id),
+            messages,
             render_board(state),
             render_pickers(state),
             log_extra={"match": env.match_id},
@@ -466,6 +476,16 @@ async def _render_board(
         await db(effects.cancel_board_moves, env.match_id)  # Chat now starts counting afresh.
 
 
+async def _board_in_view(env: Env, messages: flow.FlowMessages) -> bool:
+    """The board is last in its channel, or only a notice or two of ours came after it."""
+    if await flow.at_bottom(env.gateway, messages):
+        return True
+    if messages.last_id is None:
+        return False
+    below = await db(effects.notices_below_board, env.match_id, messages.last_id)
+    return bool(below) and await env.gateway.latest_message_id(messages.channel_id) in below
+
+
 @effect("render_board")
 async def render_board_effect(env: Env) -> None:
     await _render_board(env)
@@ -478,13 +498,13 @@ async def move_board(env: Env) -> None:
     if channel_id is None or ResourceKind.BOARD_MESSAGE not in resources:
         raise Skip("The channel has closed.")
     try:
-        bottom = await flow.at_bottom(env.gateway, _match_flow(resources, channel_id))
+        in_view = await _board_in_view(env, _match_flow(resources, channel_id))
     except ChannelGone:
         if await db(scrims.is_host_channel, channel_id):
             await db(scrims.close_gone, env.match_id)
         raise
-    if bottom:
-        raise Skip("The board is already last.")
+    if in_view:
+        raise Skip("The board is already last, or only a notice or two of ours is below it.")
     await _render_board(env, resources, channel_id, bottom=False)  # Checked just now.
 
 
@@ -577,7 +597,8 @@ def _unchanged(message_id: int, key: str) -> bool:
 
 @effect("render_leaderboard")
 async def render_leaderboard_effect(env: Env) -> None:
-    """Every player, highest first, ten to an image and one image to a message. Edits the
+    """Every player, ten to an image and one image to a message, lowest first so the last
+    message (the one the channel opens on) holds the top players, #1 at its bottom. Edits the
     messages already there whose page changed (their image replaced in place), posts any more it
     needs and deletes any it no longer does. Runs after each result and every hour (the bot's
     leaderboard loop)."""
@@ -588,7 +609,7 @@ async def render_leaderboard_effect(env: Env) -> None:
     channel_id, message_ids = data.channel_id, data.message_ids
     if not channel_id:
         raise Skip("Leaderboard channel isn't set up.")
-    groups = leaderboard_image.split(data.rows)
+    groups = leaderboard_image.posting_order(data.rows)
     moment = now()
     kept: list[int] = []
     for index, group in enumerate(groups):
@@ -649,6 +670,53 @@ async def ping(env: Env) -> None:
         str(env.effect.payload["text"]),
         user_ids=[int(uid) for uid in env.effect.payload["user_ids"]],
     )
+
+
+@effect("cutover_fetch")
+async def cutover_fetch(env: Env) -> None:
+    """A rating cutover's public match stats from deadlock-api, a batch of accounts at a time,
+    until every linked player has an answer. A rate limit is waited out, not counted as a
+    failure; a batch that keeps failing is given up on, and those players start at the default.
+    Re-run safely: only accounts still waiting are asked for."""
+    from league.services import cutover
+
+    cutover_id = int(env.effect.payload["cutover_id"])
+    while True:
+        batch = await db(cutover.pending_accounts, cutover_id, deadlock_api.HERO_STATS_BATCH)
+        if batch is None:
+            raise Skip("The cutover isn't fetching stats any more.")
+        accounts, since = batch
+        if not accounts:
+            return
+        try:
+            found = await asyncio.to_thread(deadlock_api.player_hero_stats, accounts, since)
+        except deadlock_api.ApiError as exc:
+            if exc.status == 403:  # Every account in the batch hides its stats.
+                await db(cutover.record_hidden, cutover_id, accounts)
+                continue
+            if exc.rate_limited:
+                raise Later(exc.retry_after or deadlock_api.DEFAULT_WAIT_SECONDS, str(exc)) from exc
+            attempts = env.effect.attempts + 1
+            if attempts >= cutover.MAX_FETCH_ATTEMPTS:
+                await db(cutover.record_failure, cutover_id, accounts, attempts)
+                continue
+            raise
+        await db(cutover.record_stats, cutover_id, accounts, found)
+
+
+@effect("hero_digest")
+async def hero_digest(env: Env) -> None:
+    """A team's hero preferences, privately, to whoever drafts its heroes. Read when it's sent,
+    so a burst of changes is one DM with the latest. Closed DMs drop it: the board's Heroes
+    button shows the same."""
+    from league.services import hero_draft
+
+    note = await db(hero_draft.digest, env.match_id, str(env.effect.payload["team"]))
+    if note is None:
+        raise Skip("Nobody on the team has set heroes, or the hero draft is over.")
+    view = render_text_dm(env.match_id, note.heading, note.text)
+    if not await env.gateway.send_dm(note.discord_user_id, view):
+        raise Skip("DMs are closed.")
 
 
 @effect("dm_player")
@@ -744,18 +812,26 @@ async def refresh_staff_alert(env: Env) -> None:
 
 @effect("announce_lobby_code")
 async def announce_lobby_code(env: Env) -> None:
+    """The ping only. The voice statuses are an effect of their own (`lobby_code_status`), so a
+    failed status call retries just that, and nobody is pinged twice."""
     match = await db(_reload, env.match_id)
     members = await db(_active_user_ids, match)
     await _notice(env, f"Lobby code: `{match.lobby_code}`", user_ids=members)
+
+
+@effect("lobby_code_status")
+async def lobby_code_status(env: Env) -> None:
+    match = await db(_reload, env.match_id)
     resources = await db(effects.resources, env.match_id)
     captains = await db(boards.captain_names, match)
     for team, kind in TEAM_VOICES:
         channel_id = resources.get(kind)
         if channel_id:
-            # The team stays in the status: a pooled channel's name doesn't say whose it is.
-            label = names.team_voice(env.match_id, captains.get(team, ""))
+            # The code first, where a glance at the channel list finds it, then whose team it is:
+            # a pooled channel's name doesn't say.
+            label = names.team_label(captains.get(team, ""))
             await env.gateway.set_voice_status(
-                channel_id, f"{label} · Lobby code: {match.lobby_code}", paced=False
+                channel_id, f"{match.lobby_code} · {label}", paced=False
             )
 
 
@@ -1279,7 +1355,8 @@ async def delete_board(env: Env) -> None:
 
 
 def _queue_delete(channel_id: int, message_id: int, *, match_id: int) -> None:
-    """A delete that failed mid-render, retried as a job of its own in the match's lane."""
+    """A replaced board or grid message, deleted as a job of its own in the match's delete lane
+    (`effects.lane_key`), so deletes keep to Discord's pace without holding up the board."""
     match = Match.objects.select_related("community").get(pk=match_id)
     add_effect(
         match.community,

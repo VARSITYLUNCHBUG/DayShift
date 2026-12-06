@@ -33,8 +33,11 @@ rebuilds the points and the leaderboard.
 | Setting | Default | What it does |
 |---|---|---|
 | Auto Captain | Off | On: captains are appointed by experience and rating, with no vote. Off: players vote. Scrims are unaffected |
+| Keep captains after check-in timeout | Off | On: captains still confirm, but when the check-in timer expires the draft starts with the same captains. Missed picks use the normal auto-pick timers. Off: absent captains are replaced. Both modes start early when both confirm. Applies at a ranked check-in timeout; scrims are unaffected |
+| Hero draft captains | Off | On: after the player draft, teammates can ask to draft their team's heroes and the captain picks one or keeps it; players also set up to three ranked hero preferences, sent privately to whoever drafts ([Hero draft captains](match-flow.md#hero-draft-captains)). Read when a match's player draft ends, so a change applies from the next one. Scrims are unaffected |
 | Open match voice | Off | On: anyone in the server can see and join a match's voice channels. Off: only its players and match staff. A pooled channel picks up a change the next time a match takes it |
 | Match channel close minutes | 3 | How long a finished match's text channel stays before it's deleted |
+| Match chat slowmode seconds | 3 | Discord slowmode in each new match channel: how long each player waits between messages, so chat can't bury the board. Staff aren't slowed. Set when the channel is made, at no extra request; a change applies to the next match. 0 turns it off |
 | Max concurrent matches | 12 | Ranked matches at once; the queue waits beyond this. It also caps the [team voice pool](match-flow.md#team-voice-pool) at two channels a match |
 | Queue idle minutes | 90 | How long a player can sit in the queue without checking in before they're taken out, with no penalty ([idle players](match-flow.md#idle-players)). 0 turns it off |
 | Queue warn minutes | 5 | How long before that the "Still queueing?" DM goes out. 0: no DM. Must be less than the idle minutes |
@@ -42,6 +45,32 @@ rebuilds the points and the leaderboard.
 | Lobby region | Automatic | Where deadlock-api creates each custom lobby |
 | API results | On | Check reported results against Deadlock's match history ([result checks](integrations.md#result-checks)) |
 | Interim points, start points, K-factor | Off, 1000, 32 | The [NeatQueue interim](ratings.md#neatqueue-interim) |
+
+The settings are grouped as Queue, Captains and the hero draft, Match channels and voice, Lobbies
+and results, and the NeatQueue interim.
+
+## Penalties
+
+The penalty policy is on the server's page, in three groups:
+
+- **Strikes per offence**: how many strikes a missed ready check, dodge, leaver, false report and
+  staff cooldown add.
+- **Cooldowns**: each offence's cooldown minutes by rung, separated by commas (`5, 15, 60, 180,
+  720`). A clean record gets the first rung; each strike already carried moves one rung up.
+- **Working strikes off**: clean matches and days without an offence that each remove a strike,
+  and the most strikes a player can carry. These two apply at once to everyone's strikes,
+  including ones already given.
+
+Saving checks the whole policy, and a bad value is refused on its field rather than quietly
+replaced with a default. Cooldowns already given keep what they were given. See
+[Captains and strikes](captains-and-strikes.md).
+
+## Rating settings
+
+A season's OpenSkill settings are on its page under Seasons, each a field with its default beside
+it, and **Start the next season** offers the same fields, filled in with the defaults. Only values
+that differ from the defaults are stored, so a season keeps following any default it didn't
+change. They're fixed once the season rates its first match. See [Ratings](ratings.md).
 
 ## Adding things without code
 
@@ -61,11 +90,22 @@ in the admin is kept.
 
 ### A draft mode
 
-In the admin, open a mode under Draft mode versions, edit the JSON and save. Saving always writes a
-new version, and it is refused with a readable error if the format can't work. Then choose it as
-the **Active mode** on the server's page, which only offers each mode's latest version. Live
-matches keep the version they started with. To ship one with the code, add a YAML file to
-`presets/`; `presets/bebot_2ban.yaml` is the reference.
+In the admin, open a mode under Draft mode versions. Every setting is a field of its own, grouped
+as Format, Ready check, Captains, Player draft, Hero draft, Lobby, Results and Subs, with its limits
+and what it does beside it. Saving always writes a new version; saving settings that say the same
+as the latest version writes nothing. A problem is shown on the field it's about, such as a ban and
+pick order that gives a team the wrong number of picks.
+
+The ban and pick order is one line: `B` bans, `P` picks, `1` is Pick 1's team (the Hidden King)
+and `2` the other, `x2` is a double turn and `@30` gives a step its own seconds. The default mode
+reads `B1 B2 B1 B2 P1 P2x2 P1 P2 P1 B2 B1 P2 P1x2 P2 P1 P2`.
+
+The built-in modes (`presets/`) are published again on every start, so they can't be edited in
+the admin: press **Copy to a new mode** on one, change the copy, and save it under its own slug.
+Then choose it as the **Active mode** on the server's page, which only offers each mode's latest
+version. Live matches keep the version they started with. To ship one with the code, add a YAML
+file to `presets/`; `presets/bebot_2ban.yaml` is the reference. Superusers can see a version's
+stored body, read-only, under **Stored as**.
 
 A mode sets the timers, the team size, the player draft order and the champion ban and pick order,
 and can exclude champions. The [match flow](match-flow.md) itself isn't configurable. In the steps,

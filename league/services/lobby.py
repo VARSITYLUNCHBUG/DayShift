@@ -89,8 +89,9 @@ def create_match(community: Community, entries: Sequence[QueueEntry]) -> Match |
 
     add_effect(community, "create_lobby", match=match, dedupe_key=f"create_lobby:{match.pk}")
     # The board goes up straight after the channel and its ping, ahead of the twelve invites and
-    # DMs, so nobody sits looking at a ping with no Ready button under it.
-    render_board(match)
+    # DMs, so nobody sits looking at a ping with no Ready button under it. It's the first
+    # render, so it skips the ready check's wait, which would put it behind those DMs.
+    render_board(match, at_once=True)
     for entry in entries:
         _gather(match, entry.player)
     render_queue(community)
@@ -118,7 +119,9 @@ def _gather(match: Match, player: Player, *, sub: bool = False) -> None:
 
 
 @transaction.atomic
-def mark_ready(match_id: int, player: Player) -> None:
+def mark_ready(match_id: int, player: Player, *, from_dm: bool = False) -> None:
+    """`from_dm`: pressed in the Ready Up DM, whose click turns that DM into the answer itself,
+    so there's no DM left to edit afterwards."""
     match = Match.objects.lock(match_id)
     if match.status != Status.READY_CHECK:
         raise StaleAction("The ready check has already finished.")
@@ -128,7 +131,7 @@ def mark_ready(match_id: int, player: Player) -> None:
         raise InvalidAction(copy.ALREADY_READY)
     participant.ready_at = now()
     participant.save(update_fields=["ready_at"])
-    if participant.ready_dm_message_id is not None:
+    if participant.ready_dm_message_id is not None and not from_dm:
         add_effect(
             match.community,
             "ready_dm_done",
@@ -403,10 +406,14 @@ def advance_checkin(match: Match) -> None:
 
 
 def on_checkin_timeout(match: Match) -> None:
-    """A captain who didn't check in is replaced by the highest-rated eligible player left, who
-    gets the full time. Votes don't count here: letting the check-in lapse mustn't hand the
+    """Keep captains and start the draft when configured; otherwise replace an absent captain
+    with the highest-rated eligible player left, who gets the full time. Votes don't count
+    here: letting the check-in lapse mustn't hand the
     captaincy to a friend the lapser voted for. With nobody left to ask, the draft starts with
     the captains it has."""
+    if runtime.of(match.community_id).keep_captains_on_timeout:
+        begin_player_draft(match, source=Source.TIMEOUT)
+        return
     participants = list(match.participants.active())
     absent = [p for p in participants if p.is_captain and p.checked_in_at is None]
     taken = {p.player_id for p in participants if p.is_captain or p.missed_checkin}
@@ -444,8 +451,10 @@ def on_checkin_timeout(match: Match) -> None:
 
 def begin_player_draft(match: Match, source: str) -> None:
     mode = match.mode
-    rating_a = match.season.strength_of(match.captain_of("A").player_id)
-    rating_b = match.season.strength_of(match.captain_of("B").player_id)
+    # The rating players see, not the skill estimate behind it: "the lower-rated captain picks
+    # first" has to hold for what's on the board and the leaderboard.
+    rating_a, _ = match.season.rating_of(match.captain_of("A").player_id)
+    rating_b, _ = match.season.rating_of(match.captain_of("B").player_id)
     match.player_first_pick = first_pick_team(rating_a, rating_b, match.rng_seed)
     match.step_index = 0
     transition(
@@ -694,6 +703,10 @@ def swap_player(match: Match, leaving: MatchParticipant, in_player: Player, *, r
         community, "grant_access", {"discord_user_id": in_player.discord_user_id}, match=match
     )
     _gather(match, in_player, sub=True)
+    from league.services import hero_draft
+
+    # A sub never inherits a hero captaincy: the team's captain drafts heroes again.
+    hero_draft.players_moved(match, [leaving.player_id])
     render_board(match)
     render_queue(community)
 

@@ -170,6 +170,7 @@ export const Match = z
     votes: z.record(z.string(), z.number()).nullish(),
     sub_requests: z.array(SubRequest).nullish(),
     swap_open: optBool,
+    hero_draft: optBool,
     swaps: z.array(Swap).nullish(),
     text_channel_id: Snowflake.nullish(),
     script: z.record(z.string(), z.unknown()).nullish(),
@@ -221,6 +222,8 @@ export const Match = z
         pendingOffers: (s.offers ?? []).filter((o) => o.status === "pending").length,
       })),
       swapOpen: m.swap_open ?? null,
+      /** Hero draft captains are on: teammates can ask to draft heroes and set preferences. */
+      heroDraft: m.hero_draft ?? false,
       swaps: (m.swaps ?? []).map((s) => ({
         id: s.id,
         status: s.status,

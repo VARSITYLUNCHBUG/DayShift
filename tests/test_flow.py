@@ -338,6 +338,24 @@ def test_lower_rated_captain_gets_first_pick(popped: Match, players: list[Player
     assert match.player_first_pick == "B"
 
 
+def test_first_pick_follows_the_shown_rating_not_the_skill_estimate(
+    popped: Match, players: list[Player]
+) -> None:
+    """A captain still in placement has a high skill estimate but a low shown rating (mu minus
+    three sigma). Players see the shown rating, so that captain picks first."""
+    season = popped.season
+    PlayerRating.objects.create(
+        season=season, player=players[0], mu=30, sigma=8, rating=240, games=2
+    )
+    PlayerRating.objects.create(
+        season=season, player=players[1], mu=26, sigma=2, rating=800, games=60
+    )
+    match = vote_captains(ready_all(popped))
+    first = match.captain_of(match.player_first_pick).player
+    assert first == players[0]
+    assert season.strength_of(players[0].pk) > season.strength_of(players[1].pk)
+
+
 def test_draft_produces_two_full_teams(popped: Match) -> None:
     match = run_player_draft(vote_captains(ready_all(popped)))
     assert match.status == Status.COINFLIP

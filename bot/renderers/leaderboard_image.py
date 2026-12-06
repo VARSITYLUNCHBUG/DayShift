@@ -120,8 +120,9 @@ def render(
     total: int,
     updated_at: datetime,
 ) -> bytes:
-    """One image: up to ten rows, under the title and the range they cover. Always the same
-    size: slots a short page doesn't use stay as empty table rows."""
+    """One image: up to ten rows, under the title and the range they cover, the best at the
+    bottom (`slots`). Always the same size: slots a short page doesn't use stay as empty table
+    rows, at the top, so the rows run on from the image above."""
     height = HEIGHT
     image = Image.new("RGB", (WIDTH, height), INK)
     draw = ImageDraw.Draw(image)
@@ -130,8 +131,9 @@ def render(
     # A bubblegum edge down the left, the brand's mark for a DayShift moment.
     draw.rectangle((0, 0, 6 * SCALE, height), fill=BUBBLEGUM)
     draw.text((PAD, 20 * SCALE), "Leaderboard", font=_title(40), fill=CREAM)
-    first, last = (rows[0].rank, rows[-1].rank) if rows else (0, 0)
-    span = f"{first}{EN_DASH}{last} of {total}" if rows else "0 players"
+    # Read top to bottom, like the rows: "23-17 of 23", down to "8-1 of 23" (with an en dash).
+    top, bottom = (rows[-1].rank, rows[0].rank) if rows else (0, 0)
+    span = f"{top}{EN_DASH}{bottom} of {total}" if rows else "0 players"
     subtitle = write.fit(f"{season_name}  ·  {rating_label}  ·  {span}", _text(16, 600), WIDTH // 2)
     write.text((PAD, 72 * SCALE), subtitle, font=_text(16, 600), fill=MUTED)
     _mark(draw, WIDTH - PAD, 30 * SCALE)
@@ -156,7 +158,9 @@ def render(
         middle = HEADER + COLUMN_HEADS + ROW * PER_IMAGE // 2
         empty = "Nobody has played yet."
         draw.text((WIDTH // 2, middle), empty, font=name_font, fill=MUTED, anchor="mm")
-    for index, row in enumerate(rows):
+    for index, row in enumerate(slots(rows)):
+        if row is None:
+            continue
         top = HEADER + COLUMN_HEADS + index * ROW
         middle = top + ROW // 2
         _rank_badge(draw, row.rank, middle)
@@ -185,9 +189,15 @@ def render(
     return out.getvalue()
 
 
+def slots(rows: list[Row]) -> list[Row | None]:
+    """An image's ten row slots, top to bottom: the lowest-ranked row at the top and the best at
+    the bottom, so #1 ends up at the very bottom of the channel. Unused slots come first."""
+    return [None] * (PER_IMAGE - len(rows)) + list(reversed(rows))
+
+
 def split(rows: list[Row]) -> list[list[Row]]:
     """As few groups as fit `PER_IMAGE` each, their sizes differing by one at most, the larger
-    ones first."""
+    ones first. Rows and groups are in rank order, best first."""
     count = max(1, -(-len(rows) // PER_IMAGE))
     size, extra = divmod(len(rows), count)
     groups, start = [], 0
@@ -198,12 +208,20 @@ def split(rows: list[Row]) -> list[list[Row]]:
     return groups
 
 
+def posting_order(rows: list[Row]) -> list[list[Row]]:
+    """The channel's groups in the order they're posted: the lowest-ranked first and the top
+    players last, so the newest message, the one people land on, holds #1. Each group keeps its
+    rows best first; `slots` turns them for drawing."""
+    return list(reversed(split(rows)))
+
+
 def images(
     rows: list[Row], *, season_name: str, rating_label: str, updated_at: datetime
 ) -> list[bytes]:
-    """Every player, highest first, over as few images as hold ten each, shared out evenly: 23
-    players are 8, 8 and 7, not 10, 10 and 3. One image even when nobody has played."""
-    groups = split(rows)
+    """Every player over as few images as hold ten each, shared out evenly (23 players are 8, 8
+    and 7, not 10, 10 and 3), in posting order: lowest first, #1 at the bottom of the last. One
+    image even when nobody has played."""
+    groups = posting_order(rows)
     return [
         render(
             group,

@@ -103,11 +103,15 @@ def run_player_draft(match: Match) -> Match:
 
 
 def acting_captain(match: Match) -> Player:
-    """The captain whose turn it is, in the player draft or the champion draft."""
+    """Whoever's turn it is: the captain in the player draft, whoever drafts heroes for the team
+    (the captain, or the teammate they handed it to) in the champion draft."""
     match = fresh(match)
     step = build_plan(match.mode)[match.step_index]
     first = match.player_first_pick if step.action == "player_pick" else match.champion_first_pick
-    return match.captain_of(team_for_role(step.role, first)).player
+    team = team_for_role(step.role, first)
+    if step.action == "player_pick":
+        return match.captain_of(team).player
+    return match.hero_drafter_of(team)
 
 
 def confirm_teams(match: Match) -> Match:
@@ -130,7 +134,7 @@ def run_champion_draft(match: Match) -> Match:
     while match.status == Status.CHAMPION_DRAFT:
         step = build_plan(match.mode)[match.step_index]
         team = team_for_role(step.role, match.champion_first_pick)
-        captain = match.captain_of(team).player
+        captain = match.hero_drafter_of(team)
         champion = draft.available_champions(match)[0]
         draft.choose_champion(match.pk, captain, match.step_index, champion)
         match = fresh(match)

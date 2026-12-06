@@ -65,10 +65,14 @@ def champion(ref: str | int) -> Champion:
 
 
 def acting_captain(row: Match) -> Player:
-    """The captain whose turn it is in the player draft or the champion draft."""
+    """Whoever's turn it is: the captain in the player draft, and in the champion draft whoever
+    drafts heroes for the team (the captain, or the teammate they handed it to)."""
     step = build_plan(row.mode)[row.step_index]
     first = row.player_first_pick if step.action == "player_pick" else row.champion_first_pick
-    return row.captain_of(team_for_role(step.role, first)).player
+    team = team_for_role(step.role, first)
+    if step.action == "player_pick":
+        return row.captain_of(team).player
+    return row.hero_drafter_of(team)
 
 
 def _nth(players: list[Player], index: str, what: str) -> Player:
