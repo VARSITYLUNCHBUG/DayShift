@@ -21,6 +21,7 @@ TITLES = {
     AlertKind.OCR_MISMATCH: "doesn't match its scoreboard",
     AlertKind.AWARD_FREEZE: "froze an award share",
     AlertKind.LOBBY_FAILED: "couldn't be set up",
+    AlertKind.CUTOVER_READY: "about the rating cutover: its preview is ready",
 }
 
 

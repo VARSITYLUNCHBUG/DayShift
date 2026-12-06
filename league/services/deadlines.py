@@ -14,6 +14,7 @@ from league.domain.errors import DomainError
 from league.models import Match
 from league.models.matches import MatchKind
 from league.services import (
+    cutover,
     draft,
     early_leave,
     lobby,
@@ -80,6 +81,7 @@ def tick() -> int:
     fired += _side_tick("scrims", lambda _moment: scrims.tick(), moment)
     fired += _side_tick("priority list", prio.tick, moment)
     fired += _side_tick("queue idle timeout", queue.tick, moment)
+    fired += _side_tick("rating cutover", cutover.tick, moment)
 
     # Only full queues: each pop locks its community and counts its live matches again.
     for community_id in queue.full_queues():

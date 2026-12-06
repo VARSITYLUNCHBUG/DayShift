@@ -248,6 +248,18 @@ class OpenSkillAlgo:
             sigma_delta=sigma - state.sigma,
         )
 
+    def seed_exact(
+        self, state: PlayerState, mu: Decimal, sigma: Decimal, params: Mapping[str, Any]
+    ) -> Adjustment:
+        """Set both the skill and its uncertainty, as the rating cutover does from stats."""
+        assert state.mu is not None and state.sigma is not None
+        mu, sigma = d6(mu), d6(sigma)
+        return Adjustment(
+            delta=display(mu, sigma, params) - state.rating,
+            mu_delta=mu - state.mu,
+            sigma_delta=sigma - state.sigma,
+        )
+
     def adjust(self, state: PlayerState, delta: int, params: Mapping[str, Any]) -> Adjustment:
         """A staff adjustment in displayed points, applied to mu."""
         assert state.mu is not None and state.sigma is not None

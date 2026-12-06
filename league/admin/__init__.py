@@ -20,12 +20,11 @@ from django.db.models import QuerySet
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.template.response import TemplateResponse
 from django.urls import URLPattern, path, reverse
-from django.utils.html import format_html_join
+from django.utils.html import format_html, format_html_join
 from django.utils.safestring import SafeString, mark_safe
 
 from league.domain.copy import plural
 from league.domain.errors import DomainError, InvalidAction
-from league.domain.mode_schema import ModeValidationError
 from league.integrations import deadlock_api
 from league.models import (
     ApiMatchCheck,
@@ -75,6 +74,10 @@ from league.services import (
     runtime,
 )
 from league.services import community as community_service
+
+from . import config_forms as admin_forms
+from . import cutover as _cutover_admin  # noqa: F401  Registers the rating cutover's pages.
+from .config_forms import CommunityForm, DraftModeForm, SeasonForm, StartSeasonForm
 
 # The header's "View site" link goes to the staff calibration dashboard.
 admin.site.site_url = "/admin/calibration/"
@@ -161,29 +164,54 @@ class ChampionAdmin(admin.ModelAdmin):
         return TemplateResponse(request, "admin/league/champion/sync.html", context)
 
 
-class DraftModeForm(forms.ModelForm):
-    class Meta:
-        model = DraftModeVersion
-        fields = ("body",)
-
-    def clean_body(self) -> Any:
-        body = self.cleaned_data["body"]
-        try:
-            modes.validate_body(body)
-        except ModeValidationError as exc:
-            raise ValidationError(exc.problems) from exc
-        return body
-
-
 @admin.register(DraftModeVersion)
 class DraftModeVersionAdmin(admin.ModelAdmin):
-    """Saving always publishes a new version. Past versions stay exactly as matches saw them."""
+    """A mode, setting by setting. Saving always publishes a new version; past versions stay
+    exactly as matches saw them. Built-in modes are read-only: copy one to change it."""
 
     form = DraftModeForm
     list_display = ("slug", "version", "name", "created_at", "created_by")
     list_filter = ("slug",)
-    readonly_fields = ("slug", "version", "name", "content_hash", "created_at", "created_by")
-    fields = ("slug", "version", "name", "body", "content_hash", "created_at", "created_by")
+    readonly_fields = ("copy_link", "version", "content_hash", "created_at", "created_by", "raw")
+
+    def get_fieldsets(self, request: HttpRequest, obj: Any = None) -> list[Any]:
+        sets: list[Any] = []
+        if obj is not None:
+            sets.append(
+                ("This version", {"fields": ("copy_link", "version", "created_at", "created_by")})
+            )
+        sets += admin_forms.mode_fieldsets()
+        if obj is not None and request.user.is_superuser:
+            sets.append(
+                ("Stored as", {"classes": ("collapse",), "fields": ("content_hash", "raw")})
+            )
+        return sets
+
+    @admin.display(description="Change it")
+    def copy_link(self, obj: DraftModeVersion) -> SafeString:
+        url = reverse("admin:league_draftmodeversion_add") + f"?copy_from={obj.pk}"
+        if obj.slug in admin_forms.preset_slugs():
+            note = "A built-in mode: it can't be edited here, but a copy can."
+        else:
+            note = "Saving below makes the next version. Or start a new mode from this one:"
+        return format_html('{} <a class="button" href="{}">Copy to a new mode</a>', note, url)
+
+    @admin.display(description="Stored body")
+    def raw(self, obj: DraftModeVersion) -> SafeString:
+        return format_html("<pre>{}</pre>", json.dumps(obj.body, indent=2, sort_keys=True))
+
+    def get_changeform_initial_data(self, request: HttpRequest) -> dict[str, Any]:
+        """A new mode starts as a copy of `?copy_from=`, under a new slug and name."""
+        initial = super().get_changeform_initial_data(request)
+        source_id = request.GET.get("copy_from", "")
+        source = (
+            DraftModeVersion.objects.filter(pk=source_id).first() if source_id.isdigit() else None
+        )
+        if source is not None:
+            initial.update(admin_forms.initial_from_body(source.body))
+            initial["slug"] = f"{source.slug}_copy"
+            initial["name"] = f"{source.name} (copy)"
+        return initial
 
     def has_delete_permission(self, request: HttpRequest, obj: Any = None) -> bool:
         return False
@@ -246,6 +274,8 @@ class RuntimeSettingsForm(forms.ModelForm):
             "queue_idle_minutes",
             "queue_warn_minutes",
             "auto_captain",
+            "keep_captains_on_timeout",
+            "hero_captains",
             "open_match_voice",
             "match_channel_close_minutes",
             "match_chat_slowmode_seconds",
@@ -255,6 +285,7 @@ class RuntimeSettingsForm(forms.ModelForm):
             "interim_points",
             "interim_start_points",
             "interim_k_factor",
+            "rating_link_deadline",
         )
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -283,11 +314,43 @@ def _after_settings_saved(form: forms.BaseForm) -> None:
         runtime.after_change(instance, frozenset(form.changed_data))
 
 
+RUNTIME_FIELDSETS: Any = (
+    ("Queue", {"fields": ("max_concurrent_matches", "queue_idle_minutes", "queue_warn_minutes")}),
+    (
+        "Captains and the hero draft",
+        {"fields": ("auto_captain", "keep_captains_on_timeout", "hero_captains")},
+    ),
+    (
+        "Match channels and voice",
+        {
+            "fields": (
+                "open_match_voice",
+                "match_channel_close_minutes",
+                "match_chat_slowmode_seconds",
+            )
+        },
+    ),
+    ("Lobbies and results", {"fields": ("lobby_region", "api_results", "score_ocr")}),
+    (
+        "NeatQueue interim and the rating cutover",
+        {
+            "fields": (
+                "interim_points",
+                "interim_start_points",
+                "interim_k_factor",
+                "rating_link_deadline",
+            )
+        },
+    ),
+)
+
+
 class RuntimeSettingsInline(admin.StackedInline):
     """The server's switches. Saving applies them at once."""
 
     model = RuntimeSettings
     form = RuntimeSettingsForm
+    fieldsets = RUNTIME_FIELDSETS
     can_delete = False
     extra = 0
     max_num = 1
@@ -298,6 +361,7 @@ class RuntimeSettingsAdmin(admin.ModelAdmin):
     list_display = (
         "community",
         "auto_captain",
+        "keep_captains_on_timeout",
         "open_match_voice",
         "match_channel_close_minutes",
         "max_concurrent_matches",
@@ -306,9 +370,15 @@ class RuntimeSettingsAdmin(admin.ModelAdmin):
         "api_results",
         "interim_points",
     )
-    list_editable = ("auto_captain", "open_match_voice", "match_channel_close_minutes")
+    list_editable = (
+        "auto_captain",
+        "keep_captains_on_timeout",
+        "open_match_voice",
+        "match_channel_close_minutes",
+    )
     form = RuntimeSettingsForm
     readonly_fields = ("community",)
+    fieldsets = ((None, {"fields": ("community",)}), *RUNTIME_FIELDSETS)
 
     def has_add_permission(self, request: HttpRequest) -> bool:
         return False  # One row per server, made with it.
@@ -341,55 +411,6 @@ WIRING_FIELDS = (
 )
 
 
-class CommunityForm(forms.ModelForm):
-    class Meta:
-        model = Community
-        fields = ("name", "active_mode", "penalty_policy")
-        help_texts = {  # noqa: RUF012
-            "active_mode": "The latest version of each mode. New lobbies use it; live matches "
-            "keep the version they started with.",
-        }
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        ids = [version.pk for version in modes.latest_versions()]
-        if self.instance.pk and self.instance.active_mode_id:
-            ids.append(self.instance.active_mode_id)
-        field = self.fields["active_mode"]
-        assert isinstance(field, forms.ModelChoiceField)
-        field.queryset = DraftModeVersion.objects.filter(pk__in=ids).order_by("slug")
-
-    def clean_active_mode(self) -> DraftModeVersion:
-        version: DraftModeVersion = self.cleaned_data["active_mode"]
-        if "active_mode" in self.changed_data:
-            try:
-                modes.validate_body(version.body)
-            except ModeValidationError as exc:
-                raise ValidationError(exc.problems) from exc
-        return version
-
-
-class StartSeasonForm(forms.Form):
-    params = forms.CharField(
-        required=False,
-        widget=forms.Textarea(attrs={"rows": 3, "cols": 60}),
-        help_text='OpenSkill parameters over the defaults, as JSON, such as {"beta": 3.5}. '
-        "Leave empty for the defaults. They're fixed once the season rates a match.",
-    )
-
-    def clean_params(self) -> dict[str, object] | None:
-        raw = self.cleaned_data["params"].strip()
-        if not raw:
-            return None
-        try:
-            params = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            raise ValidationError(f"That isn't JSON: {exc.msg}.") from exc
-        if not isinstance(params, dict):
-            raise ValidationError('Give an object, such as {"beta": 3.5}.')
-        return params
-
-
 @admin.register(Community)
 class CommunityAdmin(admin.ModelAdmin):
     form = CommunityForm
@@ -398,7 +419,8 @@ class CommunityAdmin(admin.ModelAdmin):
     actions = ("start_next_season",)
     readonly_fields = (*WIRING_FIELDS, "screenshot_reads", "deadlock_api_status")
     fieldsets = (
-        (None, {"fields": ("name", "active_mode", "penalty_policy")}),
+        (None, {"fields": ("name", "active_mode")}),
+        *admin_forms.PENALTY_FIELDSETS,
         ("Status", {"fields": ("screenshot_reads", "deadlock_api_status")}),
         (
             "Discord wiring",
@@ -447,10 +469,10 @@ class CommunityAdmin(admin.ModelAdmin):
         if form.is_valid():
             try:
                 season = community_service.start_next_season(
-                    community.pk, form.cleaned_data["params"]
+                    community.pk, admin_forms.rating_overrides(form.cleaned_data) or None
                 )
             except DomainError as exc:
-                form.add_error("params", exc.message)
+                form.add_error(None, exc.message)
             else:
                 self.message_user(request, f"Started {season.name} for {community}.")
                 return None
@@ -466,6 +488,10 @@ class CommunityAdmin(admin.ModelAdmin):
 
 @admin.register(Season)
 class SeasonAdmin(admin.ModelAdmin):
+    """A season's rating parameters, setting by setting. They can be changed until the season
+    rates its first match, then they're fixed: replays must reproduce history."""
+
+    form = SeasonForm
     list_display = (
         "name",
         "community",
@@ -473,15 +499,14 @@ class SeasonAdmin(admin.ModelAdmin):
         "started_at",
         "ended_at",
     )
+    readonly_fields = ("community", "number", "started_at", "ended_at")
+    fieldsets = (
+        (None, {"fields": ("name", "community", "number", "started_at", "ended_at")}),
+        *admin_forms.RATING_FIELDSETS,
+    )
 
     def has_add_permission(self, request: HttpRequest) -> bool:
         return False  # Use the "Start the next season" action on the server's row.
-
-    def get_readonly_fields(self, request: HttpRequest, obj: Any = None) -> tuple[str, ...]:
-        # Rating parameters are fixed once anything is rated: replays must reproduce history.
-        if obj is not None and RatingRun.objects.filter(season=obj).exists():
-            return ("rating_params",)
-        return ()
 
     def has_delete_permission(self, request: HttpRequest, obj: Any = None) -> bool:
         return False
