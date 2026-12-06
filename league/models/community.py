@@ -113,9 +113,25 @@ class RuntimeSettings(models.Model):
         help_text="On: captains are picked automatically, by experience and then rating. "
         "Off: players vote for captains. Scrims are unaffected.",
     )
+    keep_captains_on_timeout = models.BooleanField(
+        default=False,
+        verbose_name="Keep captains after check-in timeout",
+        help_text="On: keep the selected captains when their check-in time expires and start "
+        "the player draft; normal pick timers auto-pick for absent captains. Off: replace "
+        "captains who do not check in. Both modes start early if both captains confirm. "
+        "Applies when a ranked captain check-in times out; scrims are unaffected.",
+    )
     open_match_voice = models.BooleanField(
         default=False,
         help_text="Let anyone in the server join a match's voice channels, not only its players.",
+    )
+    hero_captains = models.BooleanField(
+        "Hero draft captains",
+        default=False,
+        help_text="Hero draft captains: after the player draft, teammates can ask to draft "
+        "heroes, and the captain picks one of them or keeps it. Players also send up to three "
+        "ranked hero preferences, which go privately to whoever drafts. Read when a match's "
+        "player draft ends, so a change applies from the next match. Scrims are unaffected.",
     )
     match_channel_close_minutes = models.PositiveSmallIntegerField(
         default=3, help_text="Minutes a match's text channel stays open after the match ends."
@@ -144,6 +160,14 @@ class RuntimeSettings(models.Model):
         help_text="NeatQueue interim: show NeatQueue-style points, carried over from the import "
         "(Interim ratings, Import NeatQueue CSV), instead of the OpenSkill rating. OpenSkill keeps "
         "running underneath; turn this off to cut over to it.",
+    )
+    rating_link_deadline = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Rating cutover: players link Steam with /link by this time. Then the bot "
+        "fetches each linked player's public match stats (never their rank) and works out a "
+        "starting rating for a preview under Rating cutovers, where you confirm it. Empty: no "
+        "cutover planned.",
     )
     interim_start_points = models.IntegerField(
         default=1000, help_text="Points for a player who wasn't in the NeatQueue import."

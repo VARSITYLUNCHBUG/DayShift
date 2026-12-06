@@ -25,7 +25,10 @@ from league.domain.draft_plan import build_plan, player_draft_length, team_for_r
 from league.domain.engine import HIDDEN_KING, LIVE, TERMINAL, Status
 from league.models import (
     CaptainVote,
+    Champion,
     Community,
+    HeroCaptainRequest,
+    HeroWish,
     Match,
     MatchParticipant,
     MatchResource,
@@ -40,7 +43,7 @@ from league.models import (
 )
 from league.models.matches import MatchKind, ResourceKind
 from league.models.subs import UNRESOLVED, OfferStatus, SubStatus
-from league.services import draft, lobby, results, standing, subs, swaps
+from league.services import draft, hero_draft, lobby, results, standing, subs, swaps
 from league.services.results import ImageRef
 
 # The main path of a ranked match, in order. `advance` can stop at any of these.
@@ -76,6 +79,9 @@ ACTIONS = (
     "ban",
     "coinflip",
     "teams_ready",
+    "hero_request",
+    "hero_decide",
+    "wish",
     "swap",
     "accept_swap",
     "decline_swap",
@@ -385,6 +391,14 @@ def by_service(match: Match, move: Move) -> None:
         draft.choose_coinflip(mid, player, str(args["choice"]))
     elif action == "teams_ready":
         draft.confirm_teams(mid, player)
+    elif action == "hero_request":
+        hero_draft.request(mid, player)
+    elif action == "hero_decide":
+        chosen = args.get("player_id")
+        hero_draft.decide(mid, player, lookup.player(chosen).pk if chosen else None)
+    elif action == "wish":
+        for rank, ref in enumerate(args.get("heroes") or [], 1):
+            hero_draft.set_preference(mid, player, rank, lookup.champion(ref).pk)
     elif action == "lobby_code":
         draft.submit_lobby_code(mid, player, str(args["code"]))
     elif action == "start_match":
@@ -461,7 +475,13 @@ def _walk(components: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def fingerprint(match_id: int) -> tuple[Any, ...]:
     """Everything a press can change, so a wait can tell when the bot's handler has run."""
     match = Match.objects.filter(pk=match_id).values_list(
-        "version", "status", "held_seconds", "api_lobby_failed", "api_started_at"
+        "version",
+        "status",
+        "held_seconds",
+        "api_lobby_failed",
+        "api_started_at",
+        "hero_captain_a_id",
+        "hero_captain_b_id",
     )
     participants = MatchParticipant.objects.filter(match_id=match_id, is_active=True)
     votes = CaptainVote.objects.filter(match_id=match_id)
@@ -477,6 +497,12 @@ def fingerprint(match_id: int) -> tuple[Any, ...]:
         tuple(SubOffer.objects.filter(request__match_id=match_id).values_list("pk", "status")),
         tuple(PlayerSwap.objects.filter(match_id=match_id).values_list("pk", "status")),
         ResultSubmission.objects.filter(match_id=match_id).count(),
+        tuple(HeroCaptainRequest.objects.filter(match_id=match_id).values_list("pk", "status")),
+        tuple(
+            HeroWish.objects.filter(match_id=match_id)
+            .order_by("player_id", "rank")
+            .values_list("player_id", "rank", "champion_id")
+        ),
     )
 
 
@@ -515,6 +541,17 @@ def queue_fingerprint(league: Community) -> tuple[Any, ...]:
         tuple(queued.values_list("player_id", flat=True)),
         tuple(playing.order_by("pk").values_list("player_id", flat=True)),
     )
+
+
+def _wish_half(match: Match, hero: Champion) -> int:
+    """Which of the Heroes card's selects for a rank holds `hero`: the roster is split
+    alphabetically into as few even groups as 25-option selects allow
+    (bot/renderers/heroes.py)."""
+    names = Champion.objects.filter(pk__in=match.champion_pool).values_list("pk", "name")
+    pool = [pk for pk, _name in sorted(names, key=lambda row: row[1].lower())]
+    count = -(-len(pool) // 25)
+    size = -(-len(pool) // max(count, 1))
+    return pool.index(hero.pk) // size
 
 
 class Clicker:
@@ -750,6 +787,23 @@ class Clicker:
             self.act(user, self._id("coin_choice", args["choice"]), "the coinflip buttons")
         elif action == "teams_ready":
             self.act(user, self._id("teams_ready"), "the Teams ready button")
+        elif action == "hero_request":
+            self.act(user, self._id("hero_request"), "the Ask to draft heroes button")
+        elif action == "hero_decide":
+            opened = self.press(user, self._id("hero_decide"), "the Hero draft button")
+            chosen = args.get("player_id")
+            button = (
+                self._id("hero_approve", lookup.player(chosen).pk)
+                if chosen
+                else self._id("hero_keep")
+            )
+            self.act(user, button, "the Hero draft card", after=opened)
+        elif action == "wish":
+            opened = self.press(user, self._id("heroes_open"), "the Heroes button")
+            for rank, ref in enumerate(args.get("heroes") or [], 1):
+                hero = lookup.champion(ref)
+                picker = f"dl:v1s:wish_pick:{mid}:{rank}.{_wish_half(match, hero)}"
+                self.act(user, picker, "the Heroes card", values=[str(hero.pk)], after=opened)
         elif action == "lobby_code":
             opened = self.press(user, self._id("code_open"), "the Enter lobby code button")
             self.submit_modal(user, opened, "the lobby code", str(args["code"]))

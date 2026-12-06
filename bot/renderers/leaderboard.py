@@ -36,7 +36,9 @@ def page_key(
 ) -> str:
     """What a page shows, bar its "Updated" time: a refresh that changes none of it leaves that
     message alone, which spares Discord's edit limit."""
-    content = repr((group, index, count, total, rating_label, season_name))
+    # "low-first" marks the posting order, so the first refresh after it changed redraws every
+    # page rather than trusting the cache.
+    content = repr(("low-first", group, index, count, total, rating_label, season_name))
     return hashlib.sha256(content.encode()).hexdigest()
 
 
@@ -51,8 +53,8 @@ def page(
     updated_at: datetime,
 ) -> Page:
     """One message of the leaderboard: its image (up to ten players) and the view that shows it.
-    The last one says how to see your own place in full. Drawing takes a moment: keep it off the
-    event loop and the database thread."""
+    The last one, which holds the top players, says how to see your own place in full. Drawing
+    takes a moment: keep it off the event loop and the database thread."""
     png = leaderboard_image.render(
         group,
         season_name=season_name,
@@ -65,7 +67,7 @@ def page(
     view.add_item(MediaGallery(discord.MediaGalleryItem(f"attachment://{name}")))
     if index == count - 1:
         footer: TextDisplay[Any] = TextDisplay(
-            "-# Highest first. Refreshes every hour and after each match. "
+            "-# Lowest first, #1 at the bottom. Refreshes every hour and after each match. "
             "`/stats` shows yours in full."
         )
         view.add_item(footer)
@@ -73,8 +75,9 @@ def page(
 
 
 def pages(rows: list[Row], rating_label: str, season_name: str, updated_at: datetime) -> list[Page]:
-    """Every message of the leaderboard, ten players to each image."""
-    groups = leaderboard_image.split(rows)
+    """Every message of the leaderboard, ten players to each image, in posting order: the lowest
+    ranked first, the top players last."""
+    groups = leaderboard_image.posting_order(rows)
     return [
         page(
             group,
