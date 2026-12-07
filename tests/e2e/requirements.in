@@ -2,7 +2,7 @@
 #   uv pip compile requirements.in --universal --python-version 3.12 --generate-hashes \
 #     -o requirements.txt
 # playwright must match the Playwright image in the Dockerfile.
-httpx==0.28.1
+httpx==0.29.0
 playwright==1.65.2
 pytest==9.2.0
 pytest-playwright==0.10.0
