@@ -114,10 +114,9 @@ keeps well clear of that:
   check), wait a second so a burst is one edit; the first board of a pop goes up at once, ahead of
   the DMs. A render that would show the same thing is skipped (a fingerprint of the board and of
   its grid, per message, forgotten every few hours and on restart), and the champion grid is
-  edited in place rather than posted again each turn. A ping of ours below the board doesn't move
-  it: with no chat, up to two notices may sit under it and it's still edited where it is; a
-  notice counts towards a move as a chat message does. deadlock-api calls run in a lane of their
-  own per match, so a slow answer never holds up the board.
+  edited in place rather than posted again each turn. A ping of ours moves the board back below
+  it, so the board stays last in the channel. deadlock-api calls run in a lane of their own per
+  match, so a slow answer never holds up the board.
   Each channel's newest message is known from the gateway's events, so keeping a board in view
   doesn't read history. One invite per channel serves a whole pop. Slash commands are synced
   only when they change (`communities.commands_fingerprint`).

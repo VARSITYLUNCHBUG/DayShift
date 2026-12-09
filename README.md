@@ -72,7 +72,7 @@ flowchart LR
 ### For staff
 
 - **Strikes and cooldowns** for dodges, leavers and missed ready checks, worked off by clean play.
-- **A staff channel** with a card for every dispute, early leave and result that doesn't add up.
+- **A staff channel** with a card for every dispute, abandonment report and result that doesn't add up.
 - **Permission areas** granted per role: match control, disputes, ratings, moderation and more.
 - **A Django admin** for runtime settings, draft modes, champions, seasons and a NeatQueue import.
 - **Bebot's tools**: scrim drafts, the priority list, named pings and an error channel.

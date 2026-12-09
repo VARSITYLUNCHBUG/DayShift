@@ -471,23 +471,19 @@ def test_a_champion_draft_step_edits_the_grid_in_place(wired: Community) -> None
     assert {board, *[g for g in grid if g]} <= gateway.edited
 
 
-def test_a_notice_below_the_board_leaves_it_where_it_is(wired: Community) -> None:
+def test_a_notice_puts_the_board_back_below_it(wired: Community) -> None:
     gateway = FakeGateway()
     match = popped_match(wired, gateway)
     drain(gateway)
-    board = effects.resource_id(match.pk, ResourceKind.BOARD_MESSAGE)
+    old_board = effects.resource_id(match.pk, ResourceKind.BOARD_MESSAGE)
     channel = effects.resource_id(match.pk, ResourceKind.TEXT)
     common.add_effect(wired, "ping_lobby", {"text": "hello"}, match=match)
     drain(gateway)
-    common.render_board(fresh(match), at_once=True)
-    drain(gateway)
-    # The notice is last and the board above it was edited in place, not posted again.
-    assert effects.resource_id(match.pk, ResourceKind.BOARD_MESSAGE) == board
-    assert gateway.messages[channel][-1] in effects.live_notices(match.pk)
-    # Chat on top of it counts towards a move as before.
-    for _ in range(effects.BOARD_MOVE_AFTER_MESSAGES):
-        effects.note_chat(channel)
-    assert not effects.notices_below_board(match.pk, board)
+    notice = gateway.messages[channel][-2]
+    new_board = effects.resource_id(match.pk, ResourceKind.BOARD_MESSAGE)
+    assert new_board != old_board
+    assert gateway.messages[channel][-1] == new_board
+    assert notice in effects.live_notices(match.pk)
 
 
 def test_bursty_phases_fold_board_renders_and_the_first_board_goes_up_at_once(
@@ -532,14 +528,3 @@ def test_ready_from_the_dm_edits_that_dm_once(wired: Community) -> None:
     other.save(update_fields=["ready_dm_message_id"])
     lobby.mark_ready(match.pk, other.player)  # On the board: the DM still needs its edit.
     assert OutboxEffect.objects.filter(kind="ready_dm_done").count() == 1
-
-
-def test_match_channels_are_made_with_the_servers_slowmode(wired: Community) -> None:
-    from league.services import runtime
-
-    gateway = FakeGateway()
-    match = popped_match(wired, gateway)
-    text_id = effects.resource_id(match.pk, ResourceKind.TEXT)
-    assert gateway.slowmodes[text_id] == 3  # The default, in the create call itself.
-    runtime.update(wired, match_chat_slowmode_seconds=0)
-    assert runtime.of(wired).match_chat_slowmode_seconds == 0

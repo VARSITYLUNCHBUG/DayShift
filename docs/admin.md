@@ -34,10 +34,9 @@ rebuilds the points and the leaderboard.
 |---|---|---|
 | Auto Captain | Off | On: captains are appointed by experience and rating, with no vote. Off: players vote. Scrims are unaffected |
 | Keep captains after check-in timeout | Off | On: captains still confirm, but when the check-in timer expires the draft starts with the same captains. Missed picks use the normal auto-pick timers. Off: absent captains are replaced. Both modes start early when both confirm. Applies at a ranked check-in timeout; scrims are unaffected |
-| Hero draft captains | Off | On: after the player draft, teammates can ask to draft their team's heroes and the captain picks one or keeps it; players also set up to three ranked hero preferences, sent privately to whoever drafts ([Hero draft captains](match-flow.md#hero-draft-captains)). Read when a match's player draft ends, so a change applies from the next one. Scrims are unaffected |
+| Hero draft captains | Off | On: after the player draft, teammates can ask to draft their team's heroes. The current leader gets a DM to accept or deny; an accepted drafter is a pseudo captain and only they ban and pick the team's heroes. At the champion draft everyone except the drafter gets a DM asking for a free-form hero preference ([Hero draft captains](match-flow.md#hero-draft-captains)). Read when a match's player draft ends, so a change applies from the next one. Scrims are unaffected |
 | Open match voice | Off | On: anyone in the server can see and join a match's voice channels. Off: only its players and match staff. A pooled channel picks up a change the next time a match takes it |
 | Match channel close minutes | 3 | How long a finished match's text channel stays before it's deleted |
-| Match chat slowmode seconds | 3 | Discord slowmode in each new match channel: how long each player waits between messages, so chat can't bury the board. Staff aren't slowed. Set when the channel is made, at no extra request; a change applies to the next match. 0 turns it off |
 | Max concurrent matches | 12 | Ranked matches at once; the queue waits beyond this. It also caps the [team voice pool](match-flow.md#team-voice-pool) at two channels a match |
 | Queue idle minutes | 90 | How long a player can sit in the queue without checking in before they're taken out, with no penalty ([idle players](match-flow.md#idle-players)). 0 turns it off |
 | Queue warn minutes | 5 | How long before that the "Still queueing?" DM goes out. 0: no DM. Must be less than the idle minutes |
@@ -141,7 +140,7 @@ see. Each card is tagged with an area and pings the roles holding it:
 | Card | Area | Closed by |
 |---|---|---|
 | A disputed result, or no result reported | Disputes | Its buttons: either team won, or Void. Any Disputes holder can rule |
-| A possible early leave the captains disagree on or didn't answer | Disputes | Dismiss, or the match being voided |
+| An abandonment report, whatever the other captain says | Disputes | Cancel match, Dismiss, and `/ban` if needed |
 | deadlock-api disagrees with the result, or shows an abandon | Disputes | Dismiss |
 | The scoreboard shows the other team won | Disputes | Dismiss |
 | A player's award share is frozen | Ratings | Dismiss |
@@ -149,5 +148,5 @@ see. Each card is tagged with an area and pings the roles holding it:
 
 A dispute still open after its re-ping time is posted again at the bottom, pinging again, and the
 old card is removed. A closed card stays, edited to say who closed it and how. The match channel
-gets a short note for disputes and early leaves, without pinging anyone. On a server whose staff
+gets a short note for disputes and abandonment reports, without pinging anyone. On a server whose staff
 channel isn't set up yet, cards go to the match channel instead.

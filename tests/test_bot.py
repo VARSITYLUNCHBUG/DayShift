@@ -684,7 +684,6 @@ class FakeGateway:
     voice_created: list[str] = field(default_factory=list)  # Names, in the order made.
     resets: list[int] = field(default_factory=list)  # Pooled channels made ready for reuse.
     hidden: set[int] = field(default_factory=set)  # Voice channels only staff can see.
-    slowmodes: dict[int, int] = field(default_factory=dict)  # Text channel to its slowmode.
 
     def _id(self) -> int:
         self.next_id += 1
@@ -703,11 +702,9 @@ class FakeGateway:
         staff_role_ids,
         *,
         viewer_role_ids=(),
-        slowmode_seconds=0,
     ) -> int:
         self._maybe_fail("create_text_channel")
         channel_id = self._id()
-        self.slowmodes[channel_id] = slowmode_seconds
         self.viewers_seen[channel_id] = list(viewer_role_ids)
         self.channels[channel_id] = name
         self.members_seen[channel_id] = list(member_ids)
@@ -1118,13 +1115,15 @@ def test_team_voice_pings_players_outside_the_waiting_room_once(
         queue.join(wired.pk, player)
     drain(gateway)
     gateway.dms.clear()
-    gateway.send_dm = AsyncMock(side_effect=AssertionError("No team-ready DM"))
+    gateway.send_dm = AsyncMock(return_value=None)
     gateway.create_invite = AsyncMock(side_effect=AssertionError("No team-ready invite"))
     match = to_champion_draft(Match.objects.get())
     drain(gateway)
     assert resource(match, ResourceKind.TEAM_A_VOICE)
     assert resource(match, ResourceKind.TEAM_B_VOICE)
-    gateway.send_dm.assert_not_awaited()
+    # The champion draft's preference DMs are the only DMs here; team voice still pings the
+    # channel instead of DMing each player.
+    assert gateway.send_dm.await_count == 10
     gateway.create_invite.assert_not_awaited()
     assert not OutboxEffect.objects.filter(match=match, kind="team_move_player").exists()
     # Nobody was in the Waiting Room: one ping names them all, with no DMs or invites.
@@ -1330,8 +1329,7 @@ def live_notice_texts(gateway: FakeGateway, match: Match) -> list[str]:
 
 
 def assert_board_last(gateway: FakeGateway, match: Match) -> None:
-    """The flow is at the bottom: the board, then the champion grid's messages in order, with
-    at most a notice or two of ours below it and no chat (see `effects.notices_below_board`)."""
+    """The flow is at the bottom: the board, then the champion grid's messages in order."""
     order = channel_order(gateway, match)
     grid = [
         message_id
@@ -1339,10 +1337,7 @@ def assert_board_last(gateway: FakeGateway, match: Match) -> None:
         if (message_id := effects.resource_id(match.pk, kind)) is not None
     ]
     expected = [resource(match, ResourceKind.BOARD_MESSAGE), *grid]
-    below = order[order.index(expected[0]) + len(expected) :]
-    assert order[len(order) - len(below) - len(expected) : len(order) - len(below)] == expected
-    assert len(below) <= effects.NOTICES_BELOW_BOARD
-    assert set(below) <= set(effects.live_notices(match.pk))
+    assert order[-len(expected) :] == expected
 
 
 def popped_match(wired: Community, gateway: FakeGateway) -> Match:
@@ -1502,14 +1497,11 @@ def test_chat_from_before_a_move_no_longer_counts(wired: Community) -> None:
     match = ready_all(match)
     drain(gateway)
     assert_board_last(gateway, match)
-    # Only our own notices count now, if any went up below the board after it moved.
-    pending = OutboxEffect.objects.filter(kind="move_board", status=EffectStatus.PENDING)
-    assert all(m.payload["messages"] == m.payload["notices"] for m in pending)
-    notices = sum(m.payload["notices"] for m in pending)
+    assert not OutboxEffect.objects.filter(kind="move_board", status=EffectStatus.PENDING).exists()
 
     gateway.chat(text_id)
     move = OutboxEffect.objects.get(kind="move_board", match=match, status=EffectStatus.PENDING)
-    assert move.payload["messages"] == notices + 1
+    assert move.payload["messages"] == 1
     assert (move.run_after - effects.now()).total_seconds() > effects.BOARD_MOVE_MAX_WAIT_SECONDS
 
 
@@ -2002,6 +1994,7 @@ def test_a_crowded_board_drops_the_draft_end_while_the_bots_lobby_waits(popped: 
     state.api_lobby, state.api_started = True, False
     state.gif_url = "https://example.com/glhf.gif"
     state.early_leave_name, state.early_leave_by = "Leaver", "Captain"
+    state.early_leave_status = "pending"
     view = render_board(state)
     assert_within_limits(view)
     payload = view.to_components()

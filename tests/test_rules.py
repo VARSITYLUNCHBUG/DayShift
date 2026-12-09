@@ -107,7 +107,7 @@ def test_a_late_award_change_refolds_the_freeze(
     assert RatingEvent.objects.filter(match=matches[3], player=farmer, award_adj__isnull=False)
 
 
-# --- Early leaves ----------------------------------------------------------------------------
+# --- Abandonments ----------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -121,16 +121,22 @@ def _leaver(match: Match) -> Player:
     return match.participants.filter(team="A", is_captain=False).order_by("id").first().player
 
 
-def test_an_agreed_early_leave_voids_the_match_and_penalises_the_leaver(game_on: Match) -> None:
+def test_an_agreed_abandonment_waits_for_staff_then_voids_the_match(game_on: Match) -> None:
     leaver = _leaver(game_on)
     claim = early_leave.report(game_on.pk, game_on.captain_of("A").player, leaver.pk)
     assert fresh(game_on).status == Status.IN_PROGRESS
     from league.services import boards
 
     assert boards.board_state(game_on.pk).early_leave_name == leaver.display_name
+    assert StaffAlert.objects.filter(kind="early_leave", status="open").exists()
     with pytest.raises(NotAllowed):
         early_leave.answer(game_on.pk, game_on.captain_of("A").player, True)
     early_leave.answer(game_on.pk, game_on.captain_of("B").player, True)
+    match = fresh(game_on)
+    assert match.status == Status.IN_PROGRESS  # Staff have the final decision.
+    assert EarlyLeave.objects.get(pk=claim.pk).status == EarlyLeaveStatus.AGREED
+    assert StaffAlert.objects.filter(kind="early_leave", status="open").exists()
+    early_leave.staff_void(game_on.pk, leaver, make_player(70))
     match = fresh(game_on)
     assert match.status == Status.VOIDED
     assert not RatingEvent.objects.filter(match=match).exists()
@@ -141,11 +147,26 @@ def test_an_agreed_early_leave_voids_the_match_and_penalises_the_leaver(game_on:
     assert leaver.pk not in queued and len(queued) == 11
 
 
-def test_a_disagreed_early_leave_goes_to_staff(game_on: Match) -> None:
+def test_staff_can_dismiss_an_abandonment_and_keep_the_match(game_on: Match) -> None:
+    leaver = _leaver(game_on)
+    claim = early_leave.report(game_on.pk, game_on.captain_of("A").player, leaver.pk)
+    early_leave.answer(game_on.pk, game_on.captain_of("B").player, True)
+    from league.services import alerts
+
+    alert = StaffAlert.objects.get(kind="early_leave", status="open")
+    alerts.dismiss(alert.pk, make_player(70))
+    assert fresh(game_on).status == Status.IN_PROGRESS
+    assert EarlyLeave.objects.get(pk=claim.pk).status == EarlyLeaveStatus.DISMISSED
+    alert.refresh_from_db()
+    assert alert.status == "dismissed"
+
+
+def test_a_disagreed_abandonment_goes_to_staff(game_on: Match) -> None:
     early_leave.report(game_on.pk, game_on.captain_of("A").player, _leaver(game_on).pk)
     early_leave.answer(game_on.pk, game_on.captain_of("B").player, False)
     assert fresh(game_on).status == Status.IN_PROGRESS
-    assert StaffAlert.objects.filter(kind="early_leave", text__icontains="leave early").exists()
+    alert = StaffAlert.objects.get(kind="early_leave")
+    assert "disagrees" in alert.text and alert.status == "open"
 
 
 def test_the_early_leave_card_voids_with_one_press(game_on: Match) -> None:
@@ -159,7 +180,7 @@ def test_the_early_leave_card_voids_with_one_press(game_on: Match) -> None:
     early_leave.answer(game_on.pk, game_on.captain_of("B").player, False)
     alert = StaffAlert.objects.get(kind="early_leave")
     payload = str(render_alert(alerts.card(alert.pk)).to_components())
-    assert f"Void: {leaver.display_name} left early" in payload
+    assert f"Cancel match: {leaver.display_name} abandoned" in payload
     staff = make_player(70)
     assert early_leave.void_from_alert(game_on.pk, staff) == leaver.display_name
     assert fresh(game_on).status == Status.VOIDED

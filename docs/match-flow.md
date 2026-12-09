@@ -31,17 +31,17 @@ flowchart TB
 | Gather | In the Waiting Room: nothing to do. Anywhere else: DM with a Waiting Room invite and Ready button. DMs closed: mention in the match channel | |
 | Ready | Ready button on the board and in the "Ready Up" DM. The board is posted right after the lobby ping, before the invites go out, and shows who has readied. The ping is never edited (an edit notifies nobody); it goes when the check moves on, or once nobody is left to call | 180 s. A miss frees the spot, offered down the priority list (the queue, longest wait first). Unfilled in 2 min: cancel, and everyone left goes back to the front of the queue |
 | Captain vote | Everyone votes for up to two captains, themselves included, from players with 5 completed matches. Most votes wins; rating breaks ties and fills any gap. Two or fewer eligible, or the Auto Captain setting on: no vote, captains are appointed by experience and rating | 45 s, or closes early once everyone has voted |
-| Captain check-in | Each captain presses **I'm here** before anyone is drafted. There's no turning the captaincy down | 60 s (`captains.checkin_seconds`). A captain who misses it is replaced by the highest-rated eligible player left, whatever the votes said, who gets the full time. With nobody eligible left, the draft starts with the captains it has |
+| Captain check-in | Each captain presses **I'm here** before anyone is drafted. Anyone else can press **I want to captain**, choose a captain, and send them a DM to accept or deny. Accepting hands over that team slot: the requester becomes captain and the former captain becomes an ordinary player | 60 s (`captains.checkin_seconds`). A captain who misses it is replaced by the highest-rated eligible player left, whatever the votes said, who gets the full time. With nobody eligible left, the draft starts with the captains it has |
 | Player draft | `FSSFFSSFFS`. The captain with the lower shown rating (the one on the leaderboard, not the NeatQueue points) picks first; a tie is a coin flip. The hero draft's first pick still comes from the coinflip. Last player is assigned. The board shows whose pick it is | Each captain's first pick has twice the time (90 s). Every pick after that has 45 s, and the clock starts again after each one, the second of a double included. A timeout picks the highest rated |
 | Team voice | Each team borrows a channel from the server's [voice pool](#team-voice-pool), `Team Voice 1`, `Team Voice 2` and so on. The team is let in, and the channel's status says `Match 12 · Kestrel's Team` (with the lobby code once there is one). Anyone in the Waiting Room is moved. Everyone else gets one channel ping naming them all, with a link to each team's channel and no per-player DM or invite. Players arriving in the Waiting Room later are routed to their team as usual | Never blocks the draft |
 | Captain coinflip | The winner chooses a side: 🔶 Hidden King or 🔷 Archmother. The Hidden King is always Pick 1 (team 1) and bans and picks first. (Scrims keep Bebot's two-captain coinflip.) | 20 s, then a random side |
-| Team check | Both captains look over the teams on the board, swap players with **Swap players** if they like, then each press **Teams ready**. The hero draft starts once both have. A swap that goes through means both confirm again, with the full time | 90 s (`champion_draft.team_confirm_seconds`), restarted by a swap. When time's up the teams stand as they are and the draft starts |
-| Player swap | From the coinflip until the game starts (the team check is the place for it), a captain can press **Swap players** to offer one of their players for one of the other team's. Captains stay put. The other captain accepts and the two change teams and voice channels, or declines | 60 s to answer, then it lapses. One offer at a time |
-| Champion draft | The mode's ban and pick order, from the team the coinflip put first. Each team's bans and picks are made by its captain, or by the teammate the captain handed them to ([Hero draft captains](#hero-draft-captains)). 🎲 Random takes a champion on purpose | 40 s for each ban or pick, the clock starting again after each one, so a team with two in a row gets 40 s for each. A timeout takes a random champion, for bans too |
+| Team check | Each team's captain or accepted hero drafter looks over the teams on the board, swaps players with **Swap players** if they like, then presses **Teams ready**. The hero draft starts once both teams have. A swap that goes through means both confirm again, with the full time | 90 s (`champion_draft.team_confirm_seconds`), restarted by a swap. When time's up the teams stand as they are and the draft starts |
+| Player swap | From the coinflip until the game starts (the team check is the place for it), a team leader can press **Swap players** to offer one of their players for one of the other team's. Captains and drafters stay put. The other team's leader accepts and the two change teams and voice channels, or declines | 60 s to answer, then it lapses. One offer at a time |
+| Champion draft | The mode's ban and pick order, from the team the coinflip put first. Each team's bans and picks are made by its captain, or by the accepted hero drafter ([Hero draft captains](#hero-draft-captains)). 🎲 Random takes a champion on purpose | 40 s for each ban or pick, the clock starting again after each one, so a team with two in a row gets 40 s for each. A timeout takes a random champion, for bans too |
 | Draft summary | Named like "Crimson Wolf", with a GIF from `presets/draft_gifs.json` and GLHF, above the lobby code prompt | |
 | Lobby | deadlock-api's bot always creates the custom lobby; its code is posted and a captain presses Start match. Only if that fails is a random captain asked to create one and enter its code, with the settings checklist ([Lobbies](integrations.md#lobbies)) | No lobby in 3 min counts as a failure. Then 3 min for the host, then the other captain, then cancel |
-| Report | Press the team that won, then enter the Deadlock match ID (required, and recorded on the match), and optionally the screenshot, MVP and key players. The report ends the game for its players: the team voices empty into the Waiting Room and everyone can queue again, however the result is then settled. With [score OCR](integrations.md#score-ocr) on, a screenshot is read | 3 h without a report goes to staff |
-| Confirm | The other captain confirms, disputes or adds their own report, from the match channel, which stays open until the result is settled | 5 min. Silence confirms |
+| Report | A captain or hero drafter presses the team that won, then enters the Deadlock match ID (required, and recorded on the match), and optionally the screenshot, MVP and key players. The report ends the game for its players: the team voices empty into the Waiting Room and everyone can queue again, however the result is then settled. With [score OCR](integrations.md#score-ocr) on, a screenshot is read | 3 h without a report goes to staff |
+| Confirm | The other team's captain or hero drafter confirms, disputes or adds their own report, from the match channel, which stays open until the result is settled | 5 min. Silence confirms |
 | Results | The first screenshot, the rating table, 🏅 MVP and ⭐ key players, and scoreboard stats go to the results channel. Once deadlock-api has the match, its scoreboard is posted as a reply ([Result checks](integrations.md#result-checks)). Every screenshot goes to the archive | Effects retry |
 
 A match's text channel is open to the PUG role (set with `/setup pug_role`; everyone, without
@@ -55,25 +55,27 @@ don't have to be drafted by its captain. The setting is read when a match's play
 
 - **Asking.** From the coinflip until the hero draft starts, anyone on a team can press **Ask to
   draft heroes** on the board. The board lists who has asked; it's not first come, first served.
-- **The captain decides.** The captain presses **Hero draft (captains)** for a private card: approve
-  one of the teammates who asked, or **Keep it myself**. Everyone else who asked is declined, and
-  can't ask again that match. Until the hero draft starts the captain can switch to someone else
-  who asked, or **Take it back**. Once it starts, it's locked, and anyone still waiting stays a
-  player.
-- **One person drafts.** From then on the approved teammate makes every one of the team's bans
-  and picks, and the captain can't. The board marks them 🎯 and calls them for each turn. A missed
-  turn still takes a random hero. The captain keeps everything else: the team check, swaps, the
-  lobby, Start match and the report.
-- **Leaving the team.** If the hero captain is swapped to the other team or subs out, the captain
+  The team's current leader gets a DM with **Accept** and **Decline**.
+- **The leader decides.** The captain, or an accepted drafter, accepts one teammate or declines.
+  **Manage hero drafter** on the board remains for switching to someone else or taking it back.
+  Everyone else who asked is declined, and can't ask again that match. Once the hero draft starts
+  it's locked, and anyone still waiting stays a player.
+- **One person drafts.** From then on the accepted teammate makes every one of the team's bans and
+  picks, and the captain can't. The board marks them 🎯 and calls them for each turn. A missed turn
+  still takes a random hero.
+- **A pseudo captain.** An accepted drafter also gets the captain's other jobs: the team check,
+  swaps, sub approvals, the lobby and Start match, and reporting, confirming or disputing the
+  result. The elected captain keeps those jobs too. Either one can act for the team, but a team
+  answers a result or an abandonment once.
+- **Leaving the team.** If the hero drafter is swapped to the other team or subs out, the captain
   drafts heroes again. A sub never takes over the hero draft.
 
-**Hero preferences.** Everyone on a team can press **Heroes** on the board, from the coinflip to
-the end of the hero draft, for a private card: set up to three heroes you'd like to play, ranked,
-and see your own team's. Choosing a hero already on your list moves it; a fourth pushes the last
-off. Nobody outside the team sees them, and the board never shows them. Whoever drafts heroes also
-gets a DM with the team's list, sent a few seconds after a change so a burst of changes is one DM;
-heroes already banned or picked are struck through. With DMs closed, the Heroes card shows the
-same. The drafter still decides every ban and pick.
+**Hero preferences.** When a ranked match's champion draft starts, every player except the person
+drafting their team's heroes gets a DM asking for a free-form preference. **Set hero preference**
+opens a text box: write the heroes you'd like to play or ban, in any order. The answer is private
+and goes to whoever drafts the team's heroes, merged into one DM when several arrive together.
+There is no Heroes button and the board never shows the text. You can change your answer until the
+draft ends. The drafter still decides every ban and pick.
 
 ## Team voice pool
 
@@ -127,7 +129,7 @@ reported. There are two separate flows:
 | Flow | What happens | Clock and fallback |
 |---|---|---|
 | Sub out, yourself | Opens the slot straight away | The match pauses until the slot is filled |
-| Sub out, a teammate | A captain asks for one of their own players or an undrafted one. Not another captain | The other captain approves within 60 s, or the player stays |
+| Sub out, a teammate | A team leader asks for one of their own players or an undrafted one. Not another team leader | The other team's leader approves within 60 s, or the player stays |
 | Sub in, named | The leaving player or their captain picks someone, who gets a DM to accept | 45 s to name someone, 60 s for them to accept |
 | Sub in, offered | If nobody is named, or the named person says no, the spot is offered by DM down the priority list: whoever in the queue has waited longest | 60 s each, and it's retried as people join |
 
@@ -162,7 +164,7 @@ rather than cancelling it. The match is voided (its draft history is kept exactl
 successor match takes over its channels and everyone who stayed. The empty seats are offered the
 same way, and once they're filled a fresh captain vote starts. Unfilled, it's cancelled as above.
 Before captains are set, an unfilled sub out still cancels; once the game is on, the
-[early-leave rules](captains-and-strikes.md#early-leaves) apply.
+[abandonment rules](captains-and-strikes.md#abandonments) apply.
 
 ## The match channel
 
@@ -173,15 +175,10 @@ Players can chat freely, and the board stays at the bottom:
 - **A state change** edits the board if it's the last message. Otherwise a new board is posted at
   the bottom and the old one deleted.
 - **Chat** moves the board once three messages sit below it and chat has been quiet for 5 s, or
-  8 s after the third message if chat doesn't stop. A board that moves mid-click could cost a
+  20 s after the third message if chat doesn't stop. A board that moves mid-click could cost a
   captain a wrong ban, so it doesn't move on every message. Change this with the `BOARD_MOVE_*`
-  values in `league/services/effects.py`. Each match channel is made with Discord's slowmode
-  (3 s by default, the Match chat slowmode runtime setting), so twelve players can't post fast
-  enough to bury the board between moves; staff aren't slowed. Measured on live Discord with
-  chat at twelve players' flat-out pace and no slowmode, the board's buttons were on screen only
-  about a quarter of the time.
-- **Our own pings** don't move the board: with nobody chatting, up to two notices may sit under
-  it and it's still edited where it is. A notice counts towards a move as a chat message does.
+  values in `league/services/effects.py`.
+- **Our own pings** move the board back below them, so the board stays last in the channel.
 - **The champion draft is Bebot's board**: 🏆 Draft #N with its name, 👑 Captains with the timer
   on the captain whose turn it is, 🚫 Bans, each side's heroes one per line ("(random choice)" for
   🎲, "(randomed)" for a timeout), and the bracketed turn strip, in the acting side's colour. Under

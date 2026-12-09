@@ -39,18 +39,18 @@ Subbing yourself out after the ready check but before the game starts is a dodge
 check, or when your captain asks for it, it isn't, and cancelling the request before it's filled
 costs nothing. Once the game is on it's a leaver. See [Subs](match-flow.md#subs).
 
-## Early leaves
+## Abandonments
 
-While the game is on, a captain can press **Someone left in the first 5 min** and pick who. If the
-other captain agrees, the match is voided with no rating change: the leaver gets a leaver penalty
-and stays out of the queue, and everyone else goes back in. A disagreement, or no answer in
-2 minutes, goes to staff, who can void it with `/match early_leave`. Reports are open for 20
-minutes after the lobby code, or after the bot lobby starts. These timers are the draft mode's
-`results` values `early_leave_minutes`, `early_leave_report_minutes` and
+While the game is on, a captain or hero drafter can press **Someone abandoned** and pick who. The
+other team's leader can agree or disagree, but staff make the final decision. If staff cancel the
+match, there is no rating change: the leaver gets a leaver penalty and stays out of the queue, and
+everyone else goes back in. A ban, when one is needed, is applied separately with `/ban`.
+Reports are open for 20 minutes after the lobby code, or after the bot lobby starts. These timers
+are the draft mode's `results` values `early_leave_minutes`, `early_leave_report_minutes` and
 `early_leave_answer_seconds`.
 
-**Left early** is marked on a player's match record when they sub out once the game is on, leave
-early as above, or show as abandoning in deadlock-api's match data. An abandon inside the first
+**Left early** is marked on a player's match record when they sub out once the game is on, abandon
+as above, or show as abandoning in deadlock-api's match data. An abandon inside the first
 5 minutes is put to staff.
 
 ## How strikes are worked out

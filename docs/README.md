@@ -9,7 +9,7 @@ Everything past the [README](../README.md). Players have their own short guide i
 |---|---|
 | [Quick start](quickstart.md) | The whole stack on one machine, and setting up the Discord server |
 | [How a match runs](match-flow.md) | Every step and its timer, draft modes, subs, filling openings, the match channel |
-| [Captains and strikes](captains-and-strikes.md) | Who can captain, the strike ladders and cooldowns, early leaves |
+| [Captains and strikes](captains-and-strikes.md) | Who can captain, the strike ladders and cooldowns, abandonments |
 | [Ratings](ratings.md) | OpenSkill, placement, tiers, awards, seasons, the NeatQueue interim, the leaderboard, calibration |
 | [deadlock-api and score OCR](integrations.md) | Steam links, result checks, the bot's custom lobby, reading scoreboard screenshots |
 | [Scrims and Bebot's tools](scrims-and-tools.md) | Scrim drafts, the priority list, named pings, the error channel |
