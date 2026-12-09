@@ -43,10 +43,10 @@ def _require_swappable(match: Match) -> None:
         raise StaleAction("Teams can only be swapped between the player draft and the game.")
 
 
-def _captain(match: Match, player: Player) -> MatchParticipant:
-    row = match.participants.active().filter(player=player, is_captain=True).first()
-    if row is None:
-        raise NotAllowed("Only a captain can swap players.")
+def _leader(match: Match, player: Player) -> MatchParticipant:
+    row = match.participants.active().filter(player=player).first()
+    if row is None or not row.team or not match.is_team_leader(row.team, player.pk):
+        raise NotAllowed("Only a team's captain or hero drafter can swap players.")
     return row
 
 
@@ -62,7 +62,12 @@ class SwapChoice:
 
 def _choices(match: Match, team: str) -> list[SwapChoice]:
     rows = match.participants.active().filter(team=team, is_captain=False).order_by("id")
-    return [SwapChoice(row.player_id, row.player.display_name) for row in rows]
+    leader_ids = {row.player_id for row in match.leaders_of(team)}
+    return [
+        SwapChoice(row.player_id, row.player.display_name)
+        for row in rows
+        if row.player_id not in leader_ids
+    ]
 
 
 def own_options(match_id: int, captain: Player) -> list[SwapChoice]:
@@ -71,14 +76,14 @@ def own_options(match_id: int, captain: Player) -> list[SwapChoice]:
     _require_swappable(match)
     if pending(match) is not None:
         raise InvalidAction("A swap is already waiting for an answer.")
-    return _choices(match, _captain(match, captain).team)
+    return _choices(match, _leader(match, captain).team)
 
 
 def their_options(match_id: int, captain: Player) -> list[SwapChoice]:
     """Who this captain can ask for: the other team's players, not their captain."""
     match = Match.objects.get(pk=match_id)
     _require_swappable(match)
-    return _choices(match, _other(_captain(match, captain).team))
+    return _choices(match, _other(_leader(match, captain).team))
 
 
 @transaction.atomic
@@ -86,13 +91,20 @@ def propose(match_id: int, captain: Player, give_id: int, take_id: int) -> Playe
     match = Match.objects.lock(match_id)
     _require_swappable(match)
     match.require_not_on_hold()
-    own = _captain(match, captain)
+    own = _leader(match, captain)
     if pending(match) is not None:
         raise InvalidAction("A swap is already waiting for an answer.")
     give = match.participants.active().filter(player_id=give_id, team=own.team).first()
     take = match.participants.active().filter(player_id=take_id, team=_other(own.team)).first()
-    if give is None or take is None or give.is_captain or take.is_captain:
-        raise InvalidAction("Choose one of your players and one of theirs. Captains stay put.")
+    if (
+        give is None
+        or take is None
+        or match.is_team_leader(give.team, give.player_id)
+        or match.is_team_leader(take.team, take.player_id)
+    ):
+        raise InvalidAction(
+            "Choose one of your players and one of theirs. Captains and drafters stay put."
+        )
     moment = now()
     swap = PlayerSwap.objects.create(
         match=match,
@@ -102,13 +114,13 @@ def propose(match_id: int, captain: Player, give_id: int, take_id: int) -> Playe
         deadline_at=moment + timedelta(seconds=ANSWER_SECONDS),
         created_at=moment,
     )
-    other = match.participants.active().filter(team=_other(own.team), is_captain=True).first()
-    if other is not None:
+    other = match.leaders_of(_other(own.team))
+    if other:
         add_effect(
             match.community,
             "ping",
             {
-                "user_ids": [other.player.discord_user_id],
+                "user_ids": [row.player.discord_user_id for row in other],
                 "text": f"{captain.display_name} offers **{give.player.display_name}** for "
                 f"**{take.player.display_name}**. Accept or decline on the board.",
             },
@@ -128,14 +140,15 @@ def answer(match_id: int, captain: Player, swap_id: int, accept: bool) -> Player
     if swap is None or swap.pk != swap_id:
         raise StaleAction("That swap has already been answered.")
     _require_swappable(match)
-    _captain(match, captain)
+    seat = _leader(match, captain)
     if not accept:
         _close(swap, SwapStatus.DECLINED, captain)
         match.bump()
         render_board(match)
         return swap
-    if captain.pk == swap.requested_by_id:
-        raise NotAllowed("The other captain has to accept this.")
+    requester = match.participants.active().filter(player=swap.requested_by).first()
+    if requester is None or seat.team == requester.team:
+        raise NotAllowed("The other team has to accept this.")
     match.require_not_on_hold()
     give = match.participants.active().filter(player=swap.give).first()
     take = match.participants.active().filter(player=swap.take).first()

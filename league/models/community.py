@@ -129,19 +129,14 @@ class RuntimeSettings(models.Model):
         "Hero draft captains",
         default=False,
         help_text="Hero draft captains: after the player draft, teammates can ask to draft "
-        "heroes, and the captain picks one of them or keeps it. Players also send up to three "
-        "ranked hero preferences, which go privately to whoever drafts. Read when a match's "
-        "player draft ends, so a change applies from the next match. Scrims are unaffected.",
+        "heroes. The current captain gets a DM to accept or deny. An accepted drafter is a "
+        "pseudo captain until the match ends, and only they ban and pick the team's heroes. "
+        "At the champion draft, every player except the drafter gets a DM asking for a "
+        "free-form hero preference. Read when a match's player draft ends, so a change applies "
+        "from the next match. Scrims are unaffected.",
     )
     match_channel_close_minutes = models.PositiveSmallIntegerField(
         default=3, help_text="Minutes a match's text channel stays open after the match ends."
-    )
-    match_chat_slowmode_seconds = models.PositiveSmallIntegerField(
-        default=3,
-        validators=[MaxValueValidator(21600)],
-        help_text="Discord slowmode in each new match channel: seconds each player waits between "
-        "messages, so chat can't bury the board. Staff aren't slowed. 0 turns it off. Set when "
-        "the channel is made, so it costs no extra request.",
     )
     score_ocr = models.CharField(
         max_length=8,

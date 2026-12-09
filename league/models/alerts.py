@@ -8,7 +8,7 @@ from league.models.permissions import Area
 
 class AlertKind(models.TextChoices):
     DISPUTE = "dispute", "Disputed result"
-    EARLY_LEAVE = "early_leave", "Early leave"
+    EARLY_LEAVE = "early_leave", "Abandonment report"
     API_MISMATCH = "api_mismatch", "deadlock-api disagrees"
     API_ABANDON = "api_abandon", "deadlock-api shows an abandon"
     OCR_MISMATCH = "ocr_mismatch", "Scoreboard disagrees"

@@ -53,13 +53,23 @@ class ImageRef:
     extension: str = ""  # png, jpg or webp.
 
 
-def _captain_team(match: Match, player: Player) -> str:
+def _leader_team(match: Match, player: Player) -> str:
     # The roster, not who's still active: once a result is reported the game is over and the
-    # players are free, but the captains can still confirm or dispute it.
-    participant = match.participants.roster().filter(player=player, is_captain=True).first()
-    if participant is None:
-        raise NotAllowed("Only a captain can do that.")
+    # players are free, but the leaders can still confirm or dispute it.
+    participant = match.participants.roster().filter(player=player).first()
+    if participant is None or not match.is_team_leader(
+        participant.team, player.pk, include_finished=True
+    ):
+        raise NotAllowed("Only a team's captain or hero drafter can do that.")
     return participant.team
+
+
+def _team_responded(match: Match, team: str) -> bool:
+    rows = match.submissions.filter(verdict__in=(Verdict.REPORT, Verdict.CONFIRM, Verdict.DISPUTE))
+    return any(
+        match.participants.roster().filter(player_id=player_id, team=team).exists()
+        for player_id in rows.values_list("captain_id", flat=True)
+    )
 
 
 def check_can_report(match_id: int, player: Player) -> None:
@@ -67,9 +77,9 @@ def check_can_report(match_id: int, player: Player) -> None:
     match = Match.objects.filter(pk=match_id).first()
     if match is None or match.status not in {Status.IN_PROGRESS, Status.AWAITING_CONFIRMATION}:
         raise StaleAction("This match isn't waiting for a result.")
-    _captain_team(match, player)
-    if match.submissions.filter(captain=player).exists():
-        raise InvalidAction("You've already responded for this match.")
+    team = _leader_team(match, player)
+    if _team_responded(match, team):
+        raise InvalidAction("Your team has already responded for this match.")
 
 
 def _create_submission(
@@ -100,6 +110,11 @@ def _create_submission(
 
 def _first_report(match: Match) -> ResultSubmission | None:
     return match.submissions.filter(verdict=Verdict.REPORT).order_by("id").first()
+
+
+def _reporting_team(match: Match, submission: ResultSubmission) -> str:
+    seat = match.participants.roster().filter(player_id=submission.captain_id).first()
+    return seat.team if seat else ""
 
 
 def _record_report_awards(match: Match, captain: Player, awards: dict[int, str] | None) -> None:
@@ -166,9 +181,9 @@ def submit_report(
         raise StaleAction("This match isn't waiting for a result.")
     if winner not in {"A", "B"}:
         raise InvalidAction("Choose the winning team.")
-    _captain_team(match, captain)
-    if match.submissions.filter(captain=captain).exists():
-        raise InvalidAction("You've already responded for this match.")
+    team = _leader_team(match, captain)
+    if _team_responded(match, team):
+        raise InvalidAction("Your team has already responded for this match.")
 
     if match.status == Status.IN_PROGRESS:
         close_subs(match)  # The game is over, so nobody needs to come in now.
@@ -191,19 +206,14 @@ def submit_report(
         )
         match.save_transition()
         _end_game(match)
-        other = (
-            match.participants.roster()
-            .filter(is_captain=True)
-            .exclude(player=captain)
-            .select_related("player")
-            .first()
-        )
-        if other is not None:
+        other_team = "B" if team == "A" else "A"
+        other = match.leaders_of(other_team, include_finished=True)
+        if other:
             add_effect(
                 match.community,
                 "ping",
                 {
-                    "user_ids": [other.player.discord_user_id],
+                    "user_ids": [row.player.discord_user_id for row in other],
                     "text": f"{captain.display_name} reported {outcome_label(match, winner)} "
                     "won. Confirm or dispute on the board. Silence confirms when the timer "
                     "runs out.",
@@ -218,6 +228,10 @@ def submit_report(
     first = _first_report(match)
     if first is None:  # Unreachable through the bot, but never finalise on no report.
         raise InvalidAction("There's no report to respond to.")
+    if _team_responded(match, team):
+        raise InvalidAction("Your team has already responded for this match.")
+    if team == _reporting_team(match, first):
+        raise NotAllowed("The other team has to answer this report.")
     if first.claimed_winner == winner:
         submission = _create_submission(
             match,
@@ -250,12 +264,14 @@ def confirm(match_id: int, captain: Player) -> None:
     match = Match.objects.lock(match_id)
     if match.status != Status.AWAITING_CONFIRMATION:
         raise StaleAction("There's nothing to confirm.")
-    _captain_team(match, captain)
-    if match.submissions.filter(captain=captain).exists():
-        raise InvalidAction("You've already responded for this match.")
+    team = _leader_team(match, captain)
     first = _first_report(match)
     if first is None:
         raise InvalidAction("There's no report to confirm.")
+    if _team_responded(match, team):
+        raise InvalidAction("Your team has already responded for this match.")
+    if team == _reporting_team(match, first):
+        raise NotAllowed("The other team has to answer this report.")
     _create_submission(match, captain, Verdict.CONFIRM, winner=first.claimed_winner)
     _finalise(match, first.claimed_winner, source=Source.USER, actor=captain)
 
@@ -265,9 +281,14 @@ def dispute(match_id: int, captain: Player, note: str) -> None:
     match = Match.objects.lock(match_id)
     if match.status != Status.AWAITING_CONFIRMATION:
         raise StaleAction("There's nothing to dispute.")
-    _captain_team(match, captain)
-    if match.submissions.filter(captain=captain).exists():
-        raise InvalidAction("You've already responded for this match.")
+    team = _leader_team(match, captain)
+    first = _first_report(match)
+    if first is None:
+        raise InvalidAction("There's no report to dispute.")
+    if _team_responded(match, team):
+        raise InvalidAction("Your team has already responded for this match.")
+    if team == _reporting_team(match, first):
+        raise NotAllowed("The other team has to answer this report.")
     _create_submission(match, captain, Verdict.DISPUTE, note=note)
     _dispute(match, captain, note or "A captain disputed the result.")
 

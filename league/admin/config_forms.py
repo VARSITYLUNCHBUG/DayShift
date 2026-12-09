@@ -136,10 +136,10 @@ MODE_FIELDS: dict[tuple[str, str], forms.Field] = {
     ("results", "reminder_minutes"): _whole("Report reminder minutes", 1, 600),
     ("results", "staff_escalation_minutes"): _whole("Staff escalation minutes", 1, 1440),
     ("results", "early_leave_minutes"): _whole(
-        "Early leave window minutes", 1, 30, "A leave this early voids the match."
+        "Abandonment window minutes", 1, 30, "An abandonment this early can cancel the match."
     ),
-    ("results", "early_leave_report_minutes"): _whole("Early leave report minutes", 1, 120),
-    ("results", "early_leave_answer_seconds"): _seconds("Early leave answer seconds"),
+    ("results", "early_leave_report_minutes"): _whole("Abandonment report minutes", 1, 120),
+    ("results", "early_leave_answer_seconds"): _seconds("Abandonment answer seconds"),
     ("subs", "approve_seconds"): _seconds("Sub approval seconds"),
     ("subs", "name_seconds"): _seconds("Seconds to name a sub"),
     ("subs", "invite_seconds"): _seconds("Seconds for a named sub to accept"),

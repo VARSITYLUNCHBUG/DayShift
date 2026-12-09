@@ -278,7 +278,6 @@ class RuntimeSettingsForm(forms.ModelForm):
             "hero_captains",
             "open_match_voice",
             "match_channel_close_minutes",
-            "match_chat_slowmode_seconds",
             "score_ocr",
             "lobby_region",
             "api_results",
@@ -326,7 +325,6 @@ RUNTIME_FIELDSETS: Any = (
             "fields": (
                 "open_match_voice",
                 "match_channel_close_minutes",
-                "match_chat_slowmode_seconds",
             )
         },
     ),

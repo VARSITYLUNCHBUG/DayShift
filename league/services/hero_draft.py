@@ -1,52 +1,49 @@
 """Hero draft captains and hero preferences (the Hero draft captains runtime setting).
 
-After the player draft, a teammate can ask to draft heroes for their team. Nobody gets it by
-being first: the captain sees everyone who asked and approves one, or keeps it. From then on that
-player alone bans and picks the team's heroes. The captain can take it back, or give it to
-someone else who asked, until the hero draft starts; then it's locked.
+After the player draft, a teammate can ask to draft heroes for their team. The team's leader gets a
+DM to accept or decline. An accepted drafter is a pseudo captain: they draft heroes and can do the
+captain's other jobs too. The captain can take it back, or give it to someone else who asked, until
+the hero draft starts; then it's locked.
 
-Everyone on a team can also set up to three heroes they'd like to play, ranked (`wishes`). They're
-private to the team: whoever drafts heroes gets them in a DM digest, and anyone on the team can
-open them from the board's Heroes button. The board itself never shows them.
+At the champion draft, every player except their team's drafter gets a DM asking for a free-form
+hero preference. The answers are private and are relayed to whoever drafts the team's heroes.
 
-The hero captain is stored on the match (`Match.hero_captain_a`/`_b`) and only ever read through
-`Match.hero_drafter_of`, which falls back to the captain once the hero captain has left the
-team, so swaps and subs stay right without clean-up. They also tidy up here, so an approval
-can't come back if a swapped player is swapped back.
+The drafter is stored on the match (`Match.hero_captain_a`/`_b`) and only ever read through
+`Match.hero_drafter_of`, which falls back to the captain once the hero drafter has left the team, so
+swaps and subs stay right without clean-up.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import dataclass
 
 from django.db import transaction
 
 from league.domain.engine import Status
 from league.domain.errors import InvalidAction, NotAllowed, StaleAction
 from league.models import (
-    Champion,
     HeroCaptainRequest,
-    HeroWish,
+    HeroPreference,
     Match,
     MatchParticipant,
     Player,
 )
 from league.models.hero_draft import HeroRequestStatus as RS
 from league.models.matches import MatchKind
-from league.models.web import WISHES_PER_PLAYER
-from league.services import wishes
-from league.services.common import now, render_board, request_render
+from league.services.common import add_effect, now, render_board, request_render
 
-# A teammate can ask, and the captain decide, from the coinflip until the hero draft starts.
+# A teammate can ask, and the team's leader decide, from the coinflip until the hero draft starts.
 DECIDING = frozenset({Status.COINFLIP, Status.TEAM_CONFIRM})
-# Preferences can be set, seen and relayed until the heroes are all chosen.
+# Hero draft captains are shown from the coinflip to the end of the hero draft.
 SHOWN = frozenset({Status.COINFLIP, Status.TEAM_CONFIRM, Status.CHAMPION_DRAFT})
+# Preferences can be sent while the heroes are being chosen.
+PREFERENCE_STATUS = Status.CHAMPION_DRAFT
 # Changes inside this many seconds go out as one DM.
 DIGEST_DELAY_SECONDS = 5.0
 # Requests a player can't follow with another for the same team in the same match.
 _ASKED = (RS.PENDING, RS.DECLINED, RS.REVOKED)
+MAX_PREFERENCE_LENGTH = 1000
 
 
 def enabled(match: Match) -> bool:
@@ -75,35 +72,87 @@ def _require_deciding(match: Match, team: str) -> None:
         raise StaleAction("Who drafts heroes is settled.")
 
 
-# --- Asking, and the captain's answer -----------------------------------------------------------
+def _require_leader(match: Match, player: Player, team: str) -> MatchParticipant:
+    seat = _seat(match, player)
+    if seat.team != team or not match.is_team_leader(team, player.pk):
+        raise NotAllowed("Only your team's captain or hero drafter can decide that.")
+    return seat
+
+
+def _team_name(match: Match, team: str) -> str:
+    return f"{match.captain_of(team).player.display_name}'s Team"
+
+
+# --- Asking, and the leader's answer ------------------------------------------------------------
 
 
 @transaction.atomic
 def request(match_id: int, player: Player) -> None:
-    """A teammate's Ask to draft heroes. The captain decides on the board."""
+    """A teammate's Ask to draft heroes. The team's leader gets a DM with Accept and Decline."""
     match = Match.objects.lock(match_id)
     _require_enabled(match)
     seat = _seat(match, player)
     _require_deciding(match, seat.team)
     match.require_not_on_hold()
-    if seat.is_captain:
+    if match.is_team_leader(seat.team, player.pk):
         raise InvalidAction(
-            "You're the captain, so you draft heroes unless you hand it to someone who asks."
+            "You already draft heroes for your team. The captain can hand it to someone who asks."
         )
-    if match.hero_captain_id(seat.team) == player.pk:
-        raise InvalidAction("You already draft heroes for your team.")
     earlier = (
         match.hero_requests.filter(player=player, team=seat.team, status__in=_ASKED)
         .values_list("status", flat=True)
         .first()
     )
     if earlier == RS.PENDING:
-        raise InvalidAction("You've asked. Your captain decides.")
+        raise InvalidAction("You've asked. Your team's leader decides.")
     if earlier is not None:
-        raise InvalidAction("Your captain kept the hero draft. You can ask once a match.")
-    HeroCaptainRequest.objects.create(match=match, team=seat.team, player=player, created_at=now())
+        raise InvalidAction("Your team's leader kept the hero draft. You can ask once a match.")
+    row = HeroCaptainRequest.objects.create(
+        match=match, team=seat.team, player=player, created_at=now()
+    )
+    add_effect(
+        match.community,
+        "hero_request_dm",
+        {"request_id": row.pk},
+        match=match,
+        dedupe_key=f"hero_request_dm:{row.pk}",
+    )
     match.bump()
     render_board(match)
+
+
+@dataclass(frozen=True, slots=True)
+class RequestDm:
+    """The DM asking the team's leader to accept or decline a hero draft request."""
+
+    request_id: int
+    match_id: int
+    team_name: str
+    requester_name: str
+    recipient_user_id: int
+    recipient_name: str
+    pending: bool
+
+
+def request_dm(request_id: int) -> RequestDm:
+    row = HeroCaptainRequest.objects.select_related("match", "player").get(pk=request_id)
+    match = row.match
+    drafter = match.hero_drafter_of(row.team)
+    return RequestDm(
+        request_id=row.pk,
+        match_id=match.pk,
+        team_name=_team_name(match, row.team),
+        requester_name=row.player.display_name,
+        recipient_user_id=drafter.discord_user_id,
+        recipient_name=drafter.display_name,
+        pending=row.status == RS.PENDING and match.status in DECIDING,
+    )
+
+
+def record_request_dm(request_id: int, message_id: int) -> None:
+    HeroCaptainRequest.objects.filter(pk=request_id, status=RS.PENDING).update(
+        dm_message_id=message_id
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,40 +163,30 @@ class Asker:
 
 @dataclass(frozen=True, slots=True)
 class Decision:
-    """What the captain's private Hero draft card shows."""
+    """What the leader's private Hero draft card shows."""
 
     drafter_name: str
     drafter_is_captain: bool
     asking: tuple[Asker, ...]
 
 
-def decision(match_id: int, captain: Player) -> Decision:
-    """The captain's card: who drafts heroes now, and who has asked."""
+def decision(match_id: int, leader: Player) -> Decision:
+    """The leader's card: who drafts heroes now, and who has asked."""
     match = Match.objects.select_related("community").get(pk=match_id)
     _require_enabled(match)
-    seat = _seat(match, captain)
-    if not seat.is_captain:
-        raise NotAllowed("Only your captain decides who drafts heroes.")
+    seat = _require_leader(match, leader, _seat(match, leader).team)
     _require_deciding(match, seat.team)
     drafter = match.hero_drafter_of(seat.team)
     asking = match.hero_requests.filter(team=seat.team, status=RS.PENDING).select_related("player")
     return Decision(
         drafter_name=drafter.display_name,
-        drafter_is_captain=drafter.pk == captain.pk,
+        drafter_is_captain=drafter.pk == match.captain_of(seat.team).player_id,
         asking=tuple(Asker(row.player_id, row.player.display_name) for row in asking),
     )
 
 
-@transaction.atomic
-def decide(match_id: int, captain: Player, player_id: int | None) -> str:
-    """The captain approves one teammate who asked, or keeps the hero draft (None): that also
-    takes it back from a teammate approved earlier. Everyone else who asked is declined.
-    Returns the name of whoever drafts heroes now."""
-    match = Match.objects.lock(match_id)
-    _require_enabled(match)
-    seat = _seat(match, captain)
-    if not seat.is_captain:
-        raise NotAllowed("Only your captain decides who drafts heroes.")
+def _decide(match: Match, leader: Player, player_id: int | None) -> str:
+    seat = _require_leader(match, leader, _seat(match, leader).team)
     team = seat.team
     _require_deciding(match, team)
     match.require_not_on_hold()
@@ -175,9 +214,39 @@ def decide(match_id: int, captain: Player, player_id: int | None) -> str:
     )
     match.bump(match.set_hero_captain(team, player_id))
     render_board(match)
-    if previous != player_id:
-        queue_digest(match, team)
     return match.hero_drafter_of(team).display_name
+
+
+@transaction.atomic
+def decide(match_id: int, leader: Player, player_id: int | None) -> str:
+    """The team's leader approves one teammate who asked, or keeps the hero draft (None): that also
+    takes it back from a teammate approved earlier. Returns the name of whoever drafts now."""
+    match = Match.objects.lock(match_id)
+    _require_enabled(match)
+    return _decide(match, leader, player_id)
+
+
+@transaction.atomic
+def answer_request(request_id: int, leader: Player, accept: bool) -> str:
+    """The Accept or Decline button in the leader's DM. Returns the requester's name."""
+    row = HeroCaptainRequest.objects.select_related("match", "player").filter(pk=request_id).first()
+    if row is None:
+        raise StaleAction("That request no longer exists.")
+    match = Match.objects.lock(row.match_id)
+    row.refresh_from_db()
+    _require_enabled(match)
+    _require_leader(match, leader, row.team)
+    _require_deciding(match, row.team)
+    if row.status != RS.PENDING:
+        raise StaleAction("That request has already been answered.")
+    if accept:
+        _decide(match, leader, row.player_id)
+    else:
+        row.status, row.decided_at = RS.DECLINED, now()
+        row.save(update_fields=["status", "decided_at"])
+        match.bump()
+        render_board(match)
+    return row.player.display_name
 
 
 def lapse_pending(match: Match) -> None:
@@ -187,7 +256,7 @@ def lapse_pending(match: Match) -> None:
 
 def players_moved(match: Match, player_ids: Iterable[int]) -> None:
     """Players left a team (a swap, a sub, a removal): their requests lapse, and a team whose
-    hero captain left goes back to its captain. Caller holds the match lock."""
+    hero drafter left goes back to its captain. Caller holds the match lock."""
     moved = set(player_ids)
     if not enabled(match) or not moved:
         return
@@ -205,149 +274,110 @@ def players_moved(match: Match, player_ids: Iterable[int]) -> None:
             changed.append(match.set_hero_captain(team, None))
     if changed:
         match.bump(*changed)
-    for team in ("A", "B"):
-        queue_digest(match, team)
 
 
 # --- Preferences -------------------------------------------------------------------------------
 
 
-def _wished(match_id: int, player: Player) -> list[int]:
-    return list(
-        HeroWish.objects.filter(match_id=match_id, player=player)
-        .order_by("rank")
-        .values_list("champion_id", flat=True)
-    )
-
-
-@transaction.atomic
-def set_preference(match_id: int, player: Player, rank: int, champion_id: int) -> None:
-    """Put a hero at `rank` (1 is the one you'd most like). One already on the list moves there;
-    the ones below shift down, and a fourth falls off."""
-    match = Match.objects.lock(match_id)
-    _require_enabled(match)
-    if not 1 <= rank <= WISHES_PER_PLAYER:
-        raise InvalidAction(f"Rank heroes from 1 to {WISHES_PER_PLAYER}.")
-    current = [pk for pk in _wished(match_id, player) if pk != champion_id]
-    current.insert(min(rank - 1, len(current)), champion_id)
-    wishes.set_wishes(match_id, player, current[:WISHES_PER_PLAYER])
-
-
-@transaction.atomic
-def clear_preferences(match_id: int, player: Player) -> None:
-    match = Match.objects.lock(match_id)
-    _require_enabled(match)
-    wishes.set_wishes(match_id, player, [])
-
-
-def wishes_changed(match: Match, player: Player) -> None:
-    """A player's preferences changed: tell whoever drafts their team."""
-    team = (
-        match.participants.filter(player=player, is_active=True)
-        .values_list("team", flat=True)
-        .first()
-    )
-    if team:
-        queue_digest(match, team)
-
-
-# --- What the team sees -------------------------------------------------------------------------
-
-
 @dataclass(frozen=True, slots=True)
-class HeroChoice:
-    champion_id: int
-    name: str
-    taken: bool = False  # Banned or picked already: still shown, struck through.
+class PreferenceRequest:
+    """The DM asking one player for their free-form hero preference."""
 
-
-@dataclass(frozen=True, slots=True)
-class PlayerWishes:
-    player_id: int
-    name: str
-    heroes: tuple[HeroChoice, ...]
-
-
-@dataclass
-class TeamHeroes:
-    """One team's preferences, as its players and whoever drafts for it see them."""
-
+    preference_id: int
     match_id: int
-    team: str
+    player_name: str
     team_name: str
-    drafter_id: int
     drafter_name: str
-    players: list[PlayerWishes] = field(default_factory=list)
-    # The viewer's own list, and every hero they can choose from (for the picker).
-    mine: tuple[HeroChoice, ...] = ()
-    pool: tuple[HeroChoice, ...] = ()
-    can_change: bool = True
-    as_of: datetime | None = None
-
-    @property
-    def set_by(self) -> list[PlayerWishes]:
-        return [row for row in self.players if row.heroes]
-
-    @property
-    def not_set(self) -> list[str]:
-        return [row.name for row in self.players if not row.heroes]
+    pending: bool
 
 
-def _team_heroes(match: Match, team: str) -> TeamHeroes:
-    names = dict(Champion.objects.values_list("pk", "name"))
-    used = set(
-        match.draft_actions.filter(target_champion__isnull=False).values_list(
-            "target_champion_id", flat=True
+def _require_preference_window(match: Match) -> None:
+    if match.kind != MatchKind.RANKED or match.status != PREFERENCE_STATUS:
+        raise StaleAction("Hero preferences can only be sent during the champion draft.")
+
+
+def request_preferences(match: Match) -> None:
+    """At the champion draft's start, ask every player except their team's drafter. Caller holds
+    the match lock. Safe to run again: a row that already exists isn't asked twice."""
+    if match.kind != MatchKind.RANKED or match.status != PREFERENCE_STATUS:
+        return
+    moment = now()
+    for team in ("A", "B"):
+        drafter_id = match.hero_drafter_of(team).pk
+        seats = (
+            match.participants.active()
+            .filter(team=team)
+            .exclude(player_id=drafter_id)
+            .select_related("player")
         )
-    )
-    seats = list(
-        match.participants.filter(team=team, is_active=True, removed_reason="")
-        .select_related("player")
-        .order_by("-is_captain", "id")
-    )
-    rows = wishes.of_players(match.pk, [seat.player_id for seat in seats])
-    by_player: dict[int, list[HeroChoice]] = {}
-    for row in rows:
-        choice = HeroChoice(
-            row.champion_id, names.get(row.champion_id, "?"), row.champion_id in used
-        )
-        by_player.setdefault(row.player_id, []).append(choice)
-    drafter = match.hero_drafter_of(team)
-    captain = match.captain_of(team).player.display_name
-    pool = sorted(
-        (HeroChoice(pk, names[pk], pk in used) for pk in match.champion_pool if pk in names),
-        key=lambda choice: choice.name.lower(),
-    )
-    return TeamHeroes(
-        match_id=match.pk,
-        team=team,
-        team_name=f"{captain}'s Team",
-        drafter_id=drafter.pk,
-        drafter_name=drafter.display_name,
-        players=[
-            PlayerWishes(
-                seat.player_id, seat.player.display_name, tuple(by_player.get(seat.player_id, ()))
+        for seat in seats:
+            preference, _created = HeroPreference.objects.get_or_create(
+                match=match, player=seat.player, defaults={"requested_at": moment}
             )
-            for seat in seats
-        ],
-        pool=tuple(pool),
-        can_change=match.status in SHOWN,
-        as_of=now(),
+            add_effect(
+                match.community,
+                "hero_preference_request",
+                {"preference_id": preference.pk},
+                match=match,
+                dedupe_key=f"hero_preference_request:{match.pk}:{seat.player_id}",
+            )
+
+
+def preference_request(preference_id: int) -> PreferenceRequest:
+    row = HeroPreference.objects.select_related("match", "player").get(pk=preference_id)
+    match = row.match
+    seat = match.participants.filter(player=row.player, is_active=True).first()
+    team = seat.team if seat else ""
+    drafter = match.hero_drafter_of(team) if team else None
+    return PreferenceRequest(
+        preference_id=row.pk,
+        match_id=match.pk,
+        player_name=row.player.display_name,
+        team_name=_team_name(match, team) if team else "your team",
+        drafter_name=drafter.display_name if drafter else "your drafter",
+        pending=(
+            bool(team)
+            and match.status == PREFERENCE_STATUS
+            and drafter is not None
+            and drafter.pk != row.player_id
+        ),
     )
 
 
-def team_view(match_id: int, player: Player) -> TeamHeroes:
-    """The viewer's team's preferences, and their own. Nobody else's team: an opponent or a
-    spectator is refused."""
-    match = Match.objects.get(pk=match_id)
-    _require_enabled(match)
-    if match.status not in SHOWN:
-        raise StaleAction("The hero draft is over.")
+def record_preference_dm(preference_id: int, message_id: int) -> None:
+    HeroPreference.objects.filter(pk=preference_id).update(dm_message_id=message_id)
+
+
+def can_set_preference(match_id: int, player: Player) -> None:
+    """A fast check before opening the preference modal."""
+    match = Match.objects.filter(pk=match_id).first()
+    if match is None:
+        raise StaleAction("That match no longer exists.")
+    _require_preference_window(match)
     seat = _seat(match, player)
-    view = _team_heroes(match, seat.team)
-    mine = next((row.heroes for row in view.players if row.player_id == player.pk), ())
-    view.mine = mine
-    return view
+    if match.hero_drafter_of(seat.team).pk == player.pk:
+        raise InvalidAction("You draft your team's heroes; you don't send a preference.")
+
+
+@transaction.atomic
+def set_preference_text(match_id: int, player: Player, text: str) -> HeroPreference:
+    """Store one player's free-form hero preference. Changes are relayed to their drafter."""
+    match = Match.objects.lock(match_id)
+    _require_preference_window(match)
+    seat = _seat(match, player)
+    if match.hero_drafter_of(seat.team).pk == player.pk:
+        raise InvalidAction("You draft your team's heroes; you don't send a preference.")
+    cleaned = text.strip()[:MAX_PREFERENCE_LENGTH]
+    if not cleaned:
+        raise InvalidAction("Write at least one hero you'd like.")
+    preference, _created = HeroPreference.objects.get_or_create(
+        match=match, player=player, defaults={"requested_at": now()}
+    )
+    preference.text = cleaned
+    preference.submitted_at = now()
+    preference.save(update_fields=["text", "submitted_at"])
+    queue_digest(match, seat.team)
+    return preference
 
 
 # --- The digest DM ------------------------------------------------------------------------------
@@ -355,9 +385,9 @@ def team_view(match_id: int, player: Player) -> TeamHeroes:
 
 def queue_digest(match: Match, team: str) -> None:
     """Ask for `team`'s digest to go to whoever drafts its heroes, a few seconds from now so a
-    burst of changes is one DM. The payload names only the team: the heroes are read when it's
-    sent, and never sit in the outbox."""
-    if not enabled(match) or match.status not in SHOWN:
+    burst of changes is one DM. The payload names only the team: the text is read when it's sent,
+    and never sits in the outbox."""
+    if match.kind != MatchKind.RANKED or match.status != PREFERENCE_STATUS:
         return
     request_render(
         match.community,
@@ -376,30 +406,30 @@ class Digest:
     text: str
 
 
-def _hero_list(heroes: tuple[HeroChoice, ...]) -> str:
-    return " ".join(
-        f"{rank}. {'~~' + hero.name + '~~' if hero.taken else hero.name}"
-        for rank, hero in enumerate(heroes, 1)
-    )
-
-
-def digest_text(view: TeamHeroes) -> str:
-    lines = [f"You draft heroes for **{view.team_name}**. Your team's preferred heroes:"]
-    lines += [f"**{row.name}**: {_hero_list(row.heroes)}" for row in view.set_by]
-    if view.not_set:
-        lines.append(f"Not set yet: {', '.join(view.not_set)}.")
-    lines.append("-# Struck through: banned or picked. You still decide every ban and pick.")
-    return "\n".join(lines)
-
-
 def digest(match_id: int, team: str) -> Digest | None:
-    """The DM for whoever drafts `team`'s heroes, or None when there's nothing to send: the
-    feature is off, the hero draft is over, or nobody on the team has set any heroes yet."""
-    match = Match.objects.get(pk=match_id)
-    if not enabled(match) or match.status not in SHOWN:
+    """The DM for whoever drafts `team`'s heroes, or None when nobody has sent a preference."""
+    match = Match.objects.select_related("community").get(pk=match_id)
+    if match.kind != MatchKind.RANKED or match.status != PREFERENCE_STATUS:
         return None
-    view = _team_heroes(match, team)
-    if not view.set_by:
+    team_players = list(
+        match.participants.active()
+        .filter(team=team)
+        .exclude(player_id=match.hero_drafter_of(team).pk)
+        .values_list("player_id", flat=True)
+    )
+    rows = (
+        HeroPreference.objects.filter(match=match, player_id__in=team_players, text__gt="")
+        .select_related("player")
+        .order_by("player__display_name")
+    )
+    if not rows:
         return None
-    drafter = Player.objects.get(pk=view.drafter_id)
-    return Digest(drafter.discord_user_id, "Your team's hero preferences", digest_text(view))
+    drafter = match.hero_drafter_of(team)
+    lines = [f"You draft heroes for **{_team_name(match, team)}**. Your team's preferences:"]
+    lines += [f"**{row.player.display_name}**: {row.text}" for row in rows]
+    lines.append("-# You still decide every ban and pick.")
+    return Digest(
+        drafter.discord_user_id,
+        "Your team's hero preferences",
+        "\n".join(lines),
+    )

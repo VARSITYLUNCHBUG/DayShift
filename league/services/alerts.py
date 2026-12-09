@@ -84,6 +84,39 @@ def raise_alert(
     return alert
 
 
+def raise_or_update(
+    community: Community,
+    kind: AlertKind,
+    area: Area,
+    text: str,
+    *,
+    match: Match | None = None,
+    dedupe_key: str | None = None,
+) -> StaffAlert:
+    """Open an alert, or update and re-ping the one already open for this thing.
+
+    For a report that moves between states while staff still have the final decision, such as an
+    abandonment: the channel keeps one card, saying what it needs now."""
+    alert = None
+    if dedupe_key is not None:
+        alert = StaffAlert.objects.filter(dedupe_key=dedupe_key, status=AlertStatus.OPEN).first()
+    elif match is not None:
+        alert = StaffAlert.objects.filter(match=match, kind=kind, status=AlertStatus.OPEN).first()
+    if alert is None:
+        created = raise_alert(community, kind, area, text, match=match, dedupe_key=dedupe_key)
+        if created is None and dedupe_key is not None:
+            # A closed alert already used the dedupe key. Only the new state matters now.
+            StaffAlert.objects.filter(dedupe_key=dedupe_key).update(dedupe_key=None)
+            created = raise_alert(community, kind, area, text, match=match, dedupe_key=dedupe_key)
+        assert created is not None
+        return created
+    if alert.text != text:
+        alert.text = text
+        alert.save(update_fields=["text"])
+    reping(alert)
+    return alert
+
+
 def reping(alert: StaffAlert) -> None:
     """Post the card again at the bottom of the channel, pinging its roles once more."""
     if alert.status == AlertStatus.OPEN:
@@ -123,6 +156,10 @@ def dismiss(alert_id: int, actor: Player) -> StaffAlert:
         raise StaleAction("That alert is already closed.")
     if alert.kind == AlertKind.DISPUTE:
         raise NotAllowed("A dispute needs a ruling: choose the winner or void it.")
+    if alert.kind == AlertKind.EARLY_LEAVE and alert.match_id is not None:
+        from league.services import early_leave
+
+        early_leave.dismiss(alert.match_id, actor)
     _close(alert, AlertStatus.DISMISSED, actor, "Dismissed")
     return alert
 

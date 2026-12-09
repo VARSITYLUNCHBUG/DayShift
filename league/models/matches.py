@@ -245,6 +245,35 @@ class Match(models.Model):
                 return seat.player
         return self.captain_of(team).player
 
+    def is_team_leader(self, team: str, player_id: int, *, include_finished: bool = False) -> bool:
+        """Whether this player is one of `team`'s leaders: its captain, or the teammate the
+        captain handed the hero draft to. An accepted hero drafter is a pseudo captain for every
+        other captain duty too. `include_finished` keeps a drafter able to confirm a result after
+        the game has taken everyone off active duty."""
+        if not team:
+            return False
+        rows = self.participants.filter(team=team, removed_reason="")
+        # A scrim's captains are never active: they can queue for a ranked match meanwhile.
+        if not include_finished and self.kind != MatchKind.SCRIM:
+            rows = rows.filter(is_active=True)
+        if rows.filter(player_id=player_id, is_captain=True).exists():
+            return True
+        hero_id = self.hero_captain_id(team) if self.hero_draft_captains else None
+        return hero_id == player_id and rows.filter(player_id=player_id).exists()
+
+    def leaders_of(self, team: str, *, include_finished: bool = False) -> list[MatchParticipant]:
+        """The team's captain and any accepted hero drafter, in that order and without repeats."""
+        rows = self.participants.filter(team=team, removed_reason="").select_related("player")
+        if not include_finished and self.kind != MatchKind.SCRIM:
+            rows = rows.filter(is_active=True)
+        leaders = list(rows.filter(is_captain=True))
+        hero_id = self.hero_captain_id(team) if self.hero_draft_captains else None
+        if hero_id is not None and all(row.player_id != hero_id for row in leaders):
+            hero = rows.filter(player_id=hero_id).first()
+            if hero is not None:
+                leaders.append(hero)
+        return leaders
+
     def require_participant(self, player: Player) -> MatchParticipant:
         participant = self.participants.filter(player=player, is_active=True).first()
         if participant is None:
@@ -293,7 +322,7 @@ class MatchParticipant(models.Model):
     # When they were first in one of the match's voice channels. Until then, joining the Waiting
     # Room sends them in; after that, where they go in voice is up to them.
     voice_joined_at = models.DateTimeField(null=True, blank=True)
-    # Left the game while it was on: subbed out, voided as an early leaver, or abandoned per
+    # Left the game while it was on: subbed out, voided for abandoning, or abandoned per
     # deadlock-api.
     left_early = models.BooleanField(default=False)
 
@@ -455,22 +484,45 @@ class CaptainVote(models.Model):
 
 class EarlyLeaveStatus(models.TextChoices):
     PENDING = "pending", "Waiting for the other captain"
-    APPROVED = "approved", "Match voided"
+    # The other captain agrees, but staff make the final decision.
+    AGREED = "agreed", "Captains agree: waiting for staff"
     REJECTED = "rejected", "The other captain disagreed"
-    EXPIRED = "expired", "No answer, sent to staff"
+    EXPIRED = "expired", "No answer: waiting for staff"
+    APPROVED = "approved", "Match voided by staff"
+    DISMISSED = "dismissed", "Staff kept the match running"
+
+
+# A report still waiting for the other captain or for staff's final decision.
+OPEN_EARLY_LEAVES = (
+    EarlyLeaveStatus.PENDING,
+    EarlyLeaveStatus.AGREED,
+    EarlyLeaveStatus.REJECTED,
+    EarlyLeaveStatus.EXPIRED,
+)
 
 
 class EarlyLeave(models.Model):
-    """A captain saying someone left in the first minutes of the game. Agreed, the match is voided
-    with no rating change and the leaver gets a leaver penalty."""
+    """A captain saying someone abandoned the match in its first minutes. The other captain can
+    agree or disagree, but staff have the final decision: cancel the match and penalise the leaver,
+    or keep it running."""
 
     match = models.ForeignKey(Match, on_delete=models.PROTECT, related_name="early_leaves")
     leaver = models.ForeignKey("league.Player", on_delete=models.PROTECT, related_name="+")
     requested_by = models.ForeignKey("league.Player", on_delete=models.PROTECT, related_name="+")
     status = models.CharField(
-        max_length=8, choices=EarlyLeaveStatus.choices, default=EarlyLeaveStatus.PENDING
+        max_length=10, choices=EarlyLeaveStatus.choices, default=EarlyLeaveStatus.PENDING
     )
     deadline_at = models.DateTimeField()
+    # The other captain's answer, which is advice to staff rather than the decision.
+    answered_by = models.ForeignKey(
+        "league.Player",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="+",
+    )
+    answered_at = models.DateTimeField(null=True, blank=True)
+    # Staff's final decision.
     resolved_by = models.ForeignKey(
         "league.Player", null=True, blank=True, on_delete=models.PROTECT, related_name="+"
     )
@@ -483,8 +535,10 @@ class EarlyLeave(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=("match",),
-                condition=Q(status="pending"),
-                name="uniq_pending_early_leave",
+                # A report can be rejected or expire and still wait for staff; only the two
+                # states that start a report are unique here, as old rows may already repeat.
+                condition=Q(status__in=("pending", "agreed")),
+                name="uniq_open_early_leave",
             ),
         ]
         indexes = [

@@ -32,13 +32,11 @@ MAX_BACKOFF_SECONDS = 300
 
 # A board that moves just as a captain clicks could cost them a wrong ban, so chat only moves it
 # once it's being pushed out of view, and then waits for a quiet moment. Non-stop chat can only hold
-# that off for so long: 8 s, measured on live Discord against twelve players' worth of spam, keeps
-# the board in view most of the time for about 6 requests a move in the hero draft (3 a move
-# elsewhere), far inside Discord's 5 posts a second per channel. A message or two left below the
-# board moves it much later, if nothing else has by then.
+# that off for so long. A message or two left below the board moves it much later, if nothing else
+# has by then.
 BOARD_MOVE_AFTER_MESSAGES = 3
 BOARD_MOVE_QUIET_SECONDS = 5
-BOARD_MOVE_MAX_WAIT_SECONDS = 8
+BOARD_MOVE_MAX_WAIT_SECONDS = 20
 BOARD_MOVE_IDLE_SECONDS = 3600
 
 
@@ -256,34 +254,8 @@ def mark_resource_deleted(match_id: int, kind: str) -> None:
 
 
 def record_notice(match_id: int, message_id: int) -> None:
-    """A notice of ours is up, below the board. It counts towards moving the board as a chat
-    message does, but until then the board stays put: a ping or two below it leaves it in view
-    (see `notices_below_board`), and moving it would cost a post and a delete each time."""
+    """Record one of our notices, so a later status change can clear it."""
     MatchResource.objects.create(match_id=match_id, kind=ResourceKind.NOTICE, discord_id=message_id)
-    match = Match.objects.select_related("community").get(pk=match_id)
-    _debounce_move(match.community, "move_board", BOARD_MOVE, match=match, notice=True)
-
-
-# How many of our own notices may sit below the board before it moves back below them.
-NOTICES_BELOW_BOARD = 2
-
-
-def notices_below_board(match_id: int, after_id: int) -> frozenset[int]:
-    """Our live notices below the board's flow, whose last message is `after_id`, when nobody
-    has chatted since the board last moved: if the channel's last message is one of these, the
-    board is still in view. Empty once anyone has chatted, or once there are more than
-    NOTICES_BELOW_BOARD of them. (Discord's message IDs grow with time.)"""
-    pending = OutboxEffect.objects.filter(
-        match_id=match_id, kind="move_board", status=EffectStatus.PENDING, attempts=0
-    ).first()
-    if pending is not None and int(pending.payload.get("messages", 0)) != int(
-        pending.payload.get("notices", 0)
-    ):
-        return frozenset()  # Someone chatted since the board last moved.
-    below = [message_id for message_id in live_notices(match_id) if message_id > after_id]
-    if not 0 < len(below) <= NOTICES_BELOW_BOARD:
-        return frozenset()
-    return frozenset(below)
 
 
 def record_ready_dm(match_id: int, discord_user_id: int, message_id: int) -> None:
@@ -439,11 +411,9 @@ def _debounce_move(
     match: Match | None = None,
     lane: str | None = None,
     payload: dict[str, object] | None = None,
-    notice: bool = False,
 ) -> None:
     """Move once chat is pushing the message out of view, after a quiet moment. Non-stop chat
-    can only hold that off for so long; a message or two left below moves it much later.
-    `notice`: the message is one of our own notices, counted apart as well."""
+    can only hold that off for so long; a message or two left below moves it much later."""
     moment = now()
     pending = OutboxEffect.objects.filter(
         match=match, lane=lane or "", kind=kind, status=EffectStatus.PENDING, attempts=0
@@ -452,7 +422,7 @@ def _debounce_move(
         add_effect(
             community,
             kind,
-            {**(payload or {}), "messages": 1, "notices": int(notice)},
+            {**(payload or {}), "messages": 1},
             match=match,
             lane=lane,
             run_after=moment + timedelta(seconds=timing.idle_seconds),
@@ -460,8 +430,6 @@ def _debounce_move(
         return
     messages = int(pending.payload.get("messages", 0)) + 1
     pending.payload["messages"] = messages
-    if notice:
-        pending.payload["notices"] = int(pending.payload.get("notices", 0)) + 1
     if messages >= timing.after_messages:
         latest = moment + timedelta(seconds=timing.max_wait_seconds)
         move_by = datetime.fromisoformat(pending.payload.setdefault("move_by", latest.isoformat()))

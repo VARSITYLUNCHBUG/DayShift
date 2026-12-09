@@ -169,9 +169,11 @@ class BoardState:
     teams_confirmed_ids: frozenset[int] = frozenset()  # Captains who pressed Teams ready.
     # Hero draft captains are on for this match, from the coinflip to the end of the hero draft.
     hero_draft: bool = False
-    # Who has asked to draft heroes, per team, waiting for their captain. Names only: the
-    # board never shows anyone's hero preferences.
+    # Who has asked to draft heroes, per team, waiting for their leader. Names only: the board
+    # never shows anyone's hero preference text.
     hero_asking: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # Who has asked to take over a team at captain check-in, per team.
+    captain_asking: dict[str, tuple[str, ...]] = field(default_factory=dict)
     # Completed matches a player needs before they can captain. 0 means anyone can.
     captain_min_games: int = 0
     # Team A's chance of winning once both teams are drafted, from current ratings.
@@ -182,10 +184,12 @@ class BoardState:
     api_lobby: bool = False
     api_started: bool = False
     api_leaves_at: datetime | None = None
-    # Early leave: whether a captain can report one now, and a report waiting for an answer.
+    # Abandonment: whether a leader can report one now, and a report waiting for the other team
+    # or staff.
     early_leave_open: bool = False
     early_leave_name: str = ""
     early_leave_by: str = ""
+    early_leave_status: str = ""
     early_leave_minutes: int = 5
     # The draft summary: a name for the draft and a GIF.
     draft_name: str = ""
@@ -400,7 +404,7 @@ def board_state(match_id: int) -> BoardState:
         ]
     if match.status == Status.TEAM_CONFIRM:
         state.teams_confirmed_ids = frozenset(
-            participants.filter(is_captain=True, teams_confirmed_at__isnull=False).values_list(
+            participants.filter(teams_confirmed_at__isnull=False).values_list(
                 "player_id", flat=True
             )
         )
@@ -411,6 +415,10 @@ def board_state(match_id: int) -> BoardState:
                 "player_id", flat=True
             )
         )
+        asking: dict[str, list[str]] = {}
+        for row in match.captain_requests.filter(status="pending").select_related("requester"):
+            asking.setdefault(row.team, []).append(row.requester.display_name)
+        state.captain_asking = {team: tuple(names) for team, names in asking.items()}
     state.api_lobby_failed = match.api_lobby_failed
     state.api_lobby = bool(match.api_party_id)
     state.api_started = match.api_started_at is not None
@@ -422,10 +430,11 @@ def board_state(match_id: int) -> BoardState:
         from league.services import early_leave
 
         state.early_leave_minutes = mode.results.early_leave_minutes
-        claim = early_leave.pending(match)
+        claim = early_leave.outstanding(match)
         if claim is not None:
             state.early_leave_name = claim.leaver.display_name
             state.early_leave_by = claim.requested_by.display_name
+            state.early_leave_status = claim.status
         state.early_leave_open = early_leave.can_report(match)
     state.draft_name = draft_name(match.rng_seed)
     state.gif_url = pick_gif(match.rng_seed, draft_gifs())

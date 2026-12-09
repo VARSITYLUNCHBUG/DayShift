@@ -106,8 +106,13 @@ def _ping(match: Match, user_ids: list[int], text: str) -> None:
     add_effect(match.community, "ping", {"user_ids": user_ids, "text": text}, match=match)
 
 
-def _captains(match: Match) -> list[MatchParticipant]:
-    return list(match.participants.active().filter(is_captain=True))
+def _leaders(match: Match) -> list[MatchParticipant]:
+    rows: list[MatchParticipant] = []
+    for team in ("A", "B"):
+        for row in match.leaders_of(team):
+            if all(row.pk != seen.pk for seen in rows):
+                rows.append(row)
+    return rows
 
 
 def _lock_request(request_id: int) -> tuple[Match, SubRequest]:
@@ -146,15 +151,16 @@ def sub_out_options(match_id: int, player: Player) -> SubOutOptions:
     choices = []
     if not _unresolved(match, player.pk):
         choices.append(SubOutChoice(player.pk, player.display_name, True))
-    if me.is_captain and match.status != Status.READY_CHECK:
+    if me.team and match.is_team_leader(me.team, player.pk) and match.status != Status.READY_CHECK:
         others = (
             match.participants.active()
             .filter(is_captain=False)
             .filter(Q(team=me.team) | Q(team=""))
             .order_by("id")
         )
+        leader_ids = {row.player_id for row in match.leaders_of(me.team)}
         for other in others:
-            if not _unresolved(match, other.player_id):
+            if other.player_id not in leader_ids and not _unresolved(match, other.player_id):
                 choices.append(SubOutChoice(other.player_id, other.player.display_name, False))
     if not choices:
         raise InvalidAction("You've already asked for a sub.")
@@ -188,10 +194,14 @@ def request_sub_out(match_id: int, requester: Player, leaving_player_id: int) ->
         _open(match, mode, request)
         return request
 
-    if not me.is_captain or match.status == Status.READY_CHECK:
-        raise NotAllowed("Only a captain can ask to sub someone else out.")
-    if leaving.is_captain:
-        raise NotAllowed("Only that captain or staff can sub a captain out.")
+    if (
+        not me.team
+        or not match.is_team_leader(me.team, requester.pk)
+        or match.status == Status.READY_CHECK
+    ):
+        raise NotAllowed("Only a team's captain or hero drafter can ask to sub someone else out.")
+    if match.is_team_leader(leaving.team, leaving.player_id):
+        raise NotAllowed("Only that team leader or staff can sub a team leader out.")
     if leaving.team not in {"", me.team}:
         raise NotAllowed("You can only sub out your own teammates.")
     request = SubRequest.objects.create(
@@ -203,7 +213,7 @@ def request_sub_out(match_id: int, requester: Player, leaving_player_id: int) ->
         created_at=moment,
     )
     _hold(match)  # Nobody gets auto-picked, or drafted away, while the captains decide.
-    other = [c for c in _captains(match) if c.player_id != requester.pk]
+    other = [c for c in _leaders(match) if c.team != me.team]
     _ping(
         match,
         [c.player.discord_user_id for c in other],
@@ -222,8 +232,14 @@ def answer_sub_out(request_id: int, player: Player, approve: bool) -> None:
         raise StaleAction("That request has already been answered.")
     _require_subbable(match)
     me = match.require_participant(player)
-    if not me.is_captain or player.pk == request.requested_by_id:
-        raise NotAllowed("Only the other captain can answer this.")
+    requester = match.participants.active().filter(player_id=request.requested_by_id).first()
+    if (
+        not me.team
+        or not match.is_team_leader(me.team, player.pk)
+        or requester is None
+        or me.team == requester.team
+    ):
+        raise NotAllowed("Only the other team's captain or hero drafter can answer this.")
     if approve:
         _open(match, match.mode, request)
         return
@@ -249,7 +265,7 @@ def _open(match: Match, mode: DraftMode, request: SubRequest) -> None:
     stamp = int(request.name_until.timestamp())
     assert request.requested_by is not None  # Someone asked: this is a sub out.
     user_ids = {request.requested_by.discord_user_id, request.leaving.discord_user_id}
-    user_ids.update(c.player.discord_user_id for c in _captains(match))
+    user_ids.update(c.player.discord_user_id for c in _leaders(match))
     _ping(
         match,
         sorted(user_ids),
@@ -284,9 +300,7 @@ def _can_invite(match: Match, request: SubRequest, player: Player) -> bool:
     leaving = match.participants.filter(player_id=request.leaving_id, is_active=True).first()
     if leaving is None or not leaving.team:
         return False
-    return match.participants.filter(
-        player=player, is_active=True, is_captain=True, team=leaving.team
-    ).exists()
+    return match.is_team_leader(leaving.team, player.pk)
 
 
 def check_can_invite(request_id: int, player: Player) -> None:
@@ -489,7 +503,7 @@ def _fill(match: Match, request: SubRequest, in_player: Player) -> None:
     if kind:
         _penalise(match, leaving.player, kind)
     user_ids = {in_player.discord_user_id}
-    user_ids.update(c.player.discord_user_id for c in _captains(match))
+    user_ids.update(c.player.discord_user_id for c in _leaders(match))
     _ping(
         match,
         sorted(user_ids),

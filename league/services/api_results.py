@@ -349,7 +349,7 @@ def _note_abandons(
     match: Match, api_players: dict[int, dict[str, Any]], linked: dict[int, MatchParticipant]
 ) -> None:
     """Linked players deadlock-api shows abandoning the match are marked as having left early.
-    An abandon inside the early-leave window is put to staff, who can void it."""
+    An abandon inside the abandonment window is put to staff, who can cancel the match."""
 
     window = match.mode.results.early_leave_minutes * 60
     for account_id, row in linked.items():
@@ -364,8 +364,8 @@ def _note_abandons(
                 AlertKind.API_ABANDON,
                 Area.DISPUTES,
                 f"deadlock-api shows {row.player.display_name} abandoning at "
-                f"{minutes}:{seconds:02d}. If that's an early leave, `/match early_leave` "
-                "voids it.",
+                f"{minutes}:{seconds:02d}. If that's an abandonment, `/match early_leave` "
+                "cancels the match.",
                 match=match,
                 dedupe_key=f"api_abandon:{match.pk}:{row.player_id}",
             )

@@ -253,7 +253,7 @@ def choose_coinflip(match_id: int, captain: Player, choice: str) -> None:
         raise StaleAction("The coinflip choices are already made.")
     match.require_not_on_hold()
     team, who = coinflip_turn(match)
-    if match.captain_of(team).player_id != captain.pk:
+    if not match.is_team_leader(team, captain.pk):
         raise NotAllowed(copy.coinflip_only(who))
     ranked = match.kind != MatchKind.SCRIM
     if choice not in coinflip_options(match.coinflip_winner_choice, ranked=ranked):
@@ -310,16 +310,28 @@ TEAM_CONFIRM_PING = (
 )
 
 
-def _captains(match: Match) -> list[MatchParticipant]:
-    return list(match.participants.active().filter(is_captain=True).order_by("team"))
+def _leaders(match: Match) -> list[MatchParticipant]:
+    """Each team's captain and any accepted hero drafter: all can confirm Teams ready."""
+    rows = []
+    for team in ("A", "B"):
+        rows.extend(match.leaders_of(team))
+    return rows
+
+
+def _team_confirm_done(match: Match) -> bool:
+    for team in ("A", "B"):
+        leaders = match.leaders_of(team)
+        if leaders and all(row.teams_confirmed_at is None for row in leaders):
+            return False
+    return True
 
 
 def begin_team_confirm(
     match: Match, mode: DraftMode, *, source: str, actor: Player | None = None
 ) -> None:
-    """The sides are set: both captains confirm the teams, swapping players first if they like,
-    before the hero draft starts."""
-    match.participants.filter(is_captain=True).update(teams_confirmed_at=None)
+    """The sides are set: both teams' leaders confirm the teams, swapping players first if they
+    like, before the hero draft starts."""
+    match.participants.filter(is_active=True).update(teams_confirmed_at=None)
     transition(
         match,
         Status.TEAM_CONFIRM,
@@ -333,11 +345,12 @@ def begin_team_confirm(
         "coinflip_winner_choice",
         "coinflip_loser_choice",
     )
+    leaders = _leaders(match)
     add_effect(
         match.community,
         "ping",
         {
-            "user_ids": [p.player.discord_user_id for p in _captains(match)],
+            "user_ids": [p.player.discord_user_id for p in leaders],
             "text": TEAM_CONFIRM_PING,
         },
         match=match,
@@ -346,17 +359,17 @@ def begin_team_confirm(
 
 
 @transaction.atomic
-def confirm_teams(match_id: int, captain: Player) -> None:
-    """A captain's Teams ready. The hero draft starts once both have pressed it."""
+def confirm_teams(match_id: int, leader: Player) -> None:
+    """A team leader's Teams ready. The hero draft starts once both teams have pressed it."""
     match = Match.objects.lock(match_id)
     if match.status != Status.TEAM_CONFIRM:
         raise StaleAction("The teams are already confirmed.")
     match.require_not_on_hold()
-    participant = match.require_participant(captain)
-    if not participant.is_captain:
-        raise NotAllowed("Only the captains confirm the teams.")
+    participant = match.require_participant(leader)
+    if not participant.team or not match.is_team_leader(participant.team, leader.pk):
+        raise NotAllowed("Only a team's captain or hero drafter confirms the teams.")
     if participant.teams_confirmed_at is not None:
-        raise InvalidAction("You've confirmed. The hero draft starts once the other captain has.")
+        raise InvalidAction("You've confirmed. The hero draft starts once the other team has.")
     participant.teams_confirmed_at = now()
     participant.save(update_fields=["teams_confirmed_at"])
     match.bump()
@@ -364,19 +377,19 @@ def confirm_teams(match_id: int, captain: Player) -> None:
 
 
 def advance_team_confirm(match: Match) -> None:
-    """Start the hero draft once both captains have confirmed."""
-    if match.on_hold or any(p.teams_confirmed_at is None for p in _captains(match)):
+    """Start the hero draft once every team has a leader who confirmed."""
+    if match.on_hold or not _team_confirm_done(match):
         render_board(match)
         return
     begin_champion_draft(match, match.mode, source=Source.USER)
 
 
 def teams_changed(match: Match) -> None:
-    """A swap went through while the captains were confirming: they confirm the new teams, with
+    """A swap went through while the leaders were confirming: they confirm the new teams, with
     the full time again. Caller holds the match lock."""
     if match.status != Status.TEAM_CONFIRM:
         return
-    match.participants.filter(is_captain=True).update(teams_confirmed_at=None)
+    match.participants.filter(is_active=True).update(teams_confirmed_at=None)
     match.deadline_at = seconds_from_now(match.mode.champion_draft.team_confirm_seconds)
     match.bump("deadline_at")
 
@@ -406,9 +419,10 @@ def begin_champion_draft(
         "step_index",
     )
     if match.kind == MatchKind.RANKED:  # A scrim's channel is public: no notices there.
-        from league.services import hero_draft
+        from league.services import captain_requests, hero_draft
 
         hero_draft.lapse_pending(match)  # Who drafts heroes is locked from here.
+        captain_requests.lapse_pending(match)  # And the captaincy is settled.
         first = match.hero_drafter_of(match.champion_first_pick)
         add_effect(
             match.community,
@@ -420,6 +434,11 @@ def begin_champion_draft(
             match=match,
         )
     render_board(match)
+    if match.kind == MatchKind.RANKED:
+        from league.services import hero_draft
+
+        # After the board, so the first DM can't hold up what the draft shows.
+        hero_draft.request_preferences(match)
 
 
 def _used_champions(match: Match) -> set[int]:
@@ -527,7 +546,8 @@ def _advance_champion_draft(match: Match, mode: DraftMode) -> None:
 
 def begin_lobby_code(match: Match, mode: DraftMode) -> None:
     team = seeded_rng(match.rng_seed, "lobby-host").choice(["A", "B"])
-    host = match.captain_of(team)
+    leaders = match.leaders_of(team)
+    host = seeded_rng(match.rng_seed, "lobby-host-player").choice(leaders)
     match.lobby_code_host = host.player
     match.lobby_code_attempts = 1
     transition(
@@ -598,6 +618,7 @@ def _fall_back_to_code(match: Match) -> None:
     else:
         match.deadline_at = seconds_from_now(seconds)
         match.bump("api_lobby_failed", "deadline_at")
+    clear_notices(match)  # Any earlier lobby prompt no longer applies.
     if match.lobby_code_host is not None:
         _ping_host(match, match.lobby_code_host, "the bot couldn't make the lobby, so please ")
     render_board(match)
@@ -610,8 +631,9 @@ def check_can_start_api(match_id: int, player: Player) -> str:
         raise StaleAction("There's no bot lobby to start.")
     if match.api_started_at is not None:
         raise StaleAction("The match has already started.")
-    if not match.participants.filter(player=player, is_captain=True, is_active=True).exists():
-        raise NotAllowed("Only a captain can start the match.")
+    seat = match.participants.filter(player=player, is_active=True).first()
+    if seat is None or not seat.team or not match.is_team_leader(seat.team, player.pk):
+        raise NotAllowed("Only a team's captain or hero drafter can start the match.")
     return match.api_party_id
 
 
@@ -676,7 +698,7 @@ def on_lobby_code_timeout(match: Match) -> None:
         void_live(match, source=Source.TIMEOUT, reason="No lobby code was provided")
         return
     current_team = match.participants.get(player=match.lobby_code_host).team
-    other = match.captain_of("B" if current_team == "A" else "A")
+    other = match.leaders_of("B" if current_team == "A" else "A")[0]
     match.lobby_code_host = other.player
     match.lobby_code_attempts = 2
     match.deadline_at = seconds_from_now(mode.lobby_code.seconds)
