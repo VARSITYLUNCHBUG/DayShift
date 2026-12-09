@@ -25,7 +25,7 @@ const LABELS: Record<Action, string> = {
   teams_ready: "Confirm the teams",
   hero_request: "Ask to draft heroes",
   hero_decide: "Choose who drafts heroes (captain)",
-  wish: "Set hero preferences",
+  wish: "Send a hero preference",
   swap: "Offer a player swap",
   accept_swap: "Accept the swap",
   decline_swap: "Decline the swap",
@@ -201,7 +201,7 @@ export function argsFor(action: Action, match: Match, actor: PlayerRef | null): 
     case "hero_decide":
       return { player_id: null };
     case "wish":
-      return { heroes: ["haze", "seven", "infernus"] };
+      return { text: "Haze, Seven, then Infernus" };
     case "invite_sub":
       return { invitee: "queued:1" };
     default:

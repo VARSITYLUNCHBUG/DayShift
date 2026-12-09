@@ -358,9 +358,9 @@ async def match_names(interaction: Interaction[Any], match_id: int) -> None:
 
 
 @match_group.command(
-    name="early_leave", description="Void a match because someone left in its first minutes"
+    name="early_leave", description="Cancel a match because someone abandoned it early"
 )
-@app_commands.describe(leaver="Who left. They get a leaver penalty; nobody's rating changes")
+@app_commands.describe(leaver="Who abandoned. They get a leaver penalty; nobody's rating changes")
 async def match_early_leave(
     interaction: Interaction[Any], match_id: int, leaver: discord.Member
 ) -> None:
@@ -372,12 +372,12 @@ async def match_early_leave(
 
         async def apply(confirmed: Interaction[Any]) -> None:
             await db(early_leave.staff_void, match.pk, target, staff)
-            await reply(confirmed, f"Match #{match_id} voided: {leaver.display_name} left early.")
+            await reply(confirmed, f"Match #{match_id} cancelled: {leaver.display_name} abandoned.")
 
         await _send_confirm(
             interaction,
-            f"Void match #{match_id} because {leaver.display_name} left early? Nobody's rating "
-            "changes, they get a leaver penalty and everyone else goes back in the queue.",
+            f"Cancel match #{match_id} because {leaver.display_name} abandoned it? Nobody's "
+            "rating changes, they get a leaver penalty and everyone else goes back in the queue.",
             apply,
         )
 

@@ -343,15 +343,16 @@ async def ocr_pick(ctx: Context) -> None:
     )
 
 
-# --- Early leave -----------------------------------------------------------------------------
+# --- Abandonment -----------------------------------------------------------------------------
 
 
 def _early_leave_picker(match_id: int, player: Player) -> discord.ui.LayoutView:
     match = Match.objects.get(pk=match_id)
-    if not match.participants.filter(player=player, is_captain=True, is_active=True).exists():
-        raise NotAllowed("Only a captain can report an early leave.")
+    seat = match.participants.filter(player=player, is_active=True).first()
+    if seat is None or not seat.team or not match.is_team_leader(seat.team, player.pk):
+        raise NotAllowed("Only a team's captain or hero drafter can report an abandonment.")
     if not early_leave.can_report(match):
-        raise InvalidAction("It's too late to report an early leave. Ask staff if it matters.")
+        raise InvalidAction("It's too late to report an abandonment. Ask staff if it matters.")
     options = [
         SelectOption(
             label=f"{name} ({team_name(match.captain_of(team).player.display_name)})"[:100],
@@ -361,11 +362,12 @@ def _early_leave_picker(match_id: int, player: Player) -> discord.ui.LayoutView:
     ]
     box: discord.ui.Container[Any] = discord.ui.Container(
         discord.ui.TextDisplay(
-            "Who left? The other captain has to agree, then the match is voided with no rating "
-            "change and that player gets a leaver penalty."
+            "Who abandoned? The other captain can agree or disagree, but staff make the final "
+            "decision. If upheld, the match is cancelled with no rating change and that player "
+            "gets a leaver penalty."
         ),
         discord.ui.ActionRow(
-            RouteSelect("early_pick", match_id, options=options[:25], placeholder="Who left?")
+            RouteSelect("early_pick", match_id, options=options[:25], placeholder="Who abandoned?")
         ),
     )
     view = discord.ui.LayoutView(timeout=None)
@@ -384,9 +386,12 @@ async def early_open(ctx: Context) -> None:
 async def early_pick(ctx: Context) -> None:
     await ctx.interaction.response.defer(ephemeral=True, thinking=True)
     if not ctx.values:
-        raise InvalidAction("Choose who left.")
+        raise InvalidAction("Choose who abandoned.")
     await db(early_leave.report, ctx.match_id, await actor(ctx.interaction), int(ctx.values[0]))
-    await reply(ctx.interaction, "Sent. The other captain can agree on the board.")
+    await reply(
+        ctx.interaction,
+        "Sent to staff. The other captain can agree or disagree on the board; staff decide.",
+    )
 
 
 @handles("early_yes")

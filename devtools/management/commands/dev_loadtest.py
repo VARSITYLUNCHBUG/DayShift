@@ -33,7 +33,7 @@ class Command(BaseCommand):
             type=int,
             default=9,
             help="Lines in each chat message. 9 at 0.45 a second is about what twelve players "
-            "can post under a 3 second slowmode.",
+            "can post flat-out.",
         )
         parser.add_argument("--timeout", type=float, default=1800, help="Give up after this.")
 

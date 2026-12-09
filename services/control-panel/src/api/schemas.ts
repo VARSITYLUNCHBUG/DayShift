@@ -222,7 +222,7 @@ export const Match = z
         pendingOffers: (s.offers ?? []).filter((o) => o.status === "pending").length,
       })),
       swapOpen: m.swap_open ?? null,
-      /** Hero draft captains are on: teammates can ask to draft heroes and set preferences. */
+      /** Hero draft captains are on: teammates can ask to draft heroes, and preferences are DMs. */
       heroDraft: m.hero_draft ?? false,
       swaps: (m.swaps ?? []).map((s) => ({
         id: s.id,

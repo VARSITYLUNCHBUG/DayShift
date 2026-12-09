@@ -15,7 +15,7 @@ from league.services.alerts import AlertCard
 
 TITLES = {
     AlertKind.DISPUTE: "needs a decision",
-    AlertKind.EARLY_LEAVE: "may have an early leave",
+    AlertKind.EARLY_LEAVE: "has an abandonment report",
     AlertKind.API_MISMATCH: "doesn't match deadlock-api",
     AlertKind.API_ABANDON: "has an abandon on deadlock-api",
     AlertKind.OCR_MISMATCH: "doesn't match its scoreboard",
@@ -73,7 +73,7 @@ def _buttons(card: AlertCard) -> ActionRow[Any]:
             "early_leave_void",
             match_id,
             card.alert_id,
-            label=f"Void: {card.leaver_name} left early"[:80],
+            label=f"Cancel match: {card.leaver_name} abandoned"[:80],
             style=ButtonStyle.danger,
         )
         return ActionRow(void, dismiss)

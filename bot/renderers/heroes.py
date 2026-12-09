@@ -1,21 +1,18 @@
-"""The private hero draft cards: the captain's Hero draft answer, and each player's Heroes card
-(their three preferences and their team's). Pure: no I/O. Only ever sent ephemerally."""
+"""Private hero draft and captaincy-request cards. Pure: no I/O. Only ever sent as DMs or
+ephemeral messages."""
 
 from __future__ import annotations
 
-from math import ceil
 from typing import Any
 
-from discord import ButtonStyle, SelectOption
+from discord import ButtonStyle
 from discord.ui import ActionRow, Container, LayoutView, TextDisplay
 
 from bot.renderers import style
-from bot.renderers.grid import SELECT_LIMIT
-from bot.routing import RouteButton, RouteSelect
-from league.models.web import WISHES_PER_PLAYER
-from league.services.hero_draft import Decision, HeroChoice, TeamHeroes
-
-RANKS = ("1st", "2nd", "3rd")
+from bot.routing import RouteButton
+from league.services.captain_requests import RequestDm as CaptainRequestDm
+from league.services.hero_draft import Decision, PreferenceRequest
+from league.services.hero_draft import RequestDm as HeroRequestDm
 
 
 def _card(*items: Any) -> LayoutView:
@@ -29,7 +26,7 @@ def note(text: str) -> LayoutView:
 
 
 def render_decision(match_id: int, decision: Decision) -> LayoutView:
-    """The captain's answer: approve one teammate who asked, or keep the hero draft."""
+    """The leader's answer: approve one teammate who asked, or keep the hero draft."""
     now = (
         "You draft heroes for your team."
         if decision.drafter_is_captain
@@ -60,78 +57,86 @@ def render_decision(match_id: int, decision: Decision) -> LayoutView:
     return _card(*items)
 
 
-def _hero_list(heroes: tuple[HeroChoice, ...]) -> str:
-    return " ".join(
-        f"{rank}. {'~~' + hero.name + '~~' if hero.taken else hero.name}"
-        for rank, hero in enumerate(heroes, 1)
-    )
-
-
-def _halves(pool: tuple[HeroChoice, ...]) -> list[list[HeroChoice]]:
-    """The roster in as few even, alphabetical groups as Discord's 25-option selects allow."""
-    if not pool:
-        return []
-    count = ceil(len(pool) / SELECT_LIMIT)
-    size = ceil(len(pool) / count)
-    return [list(pool[start : start + size]) for start in range(0, len(pool), size)]
-
-
-def _span(group: list[HeroChoice]) -> str:
-    first, last = group[0].name[:1].upper(), group[-1].name[:1].upper()
-    return first if first == last else f"{first}-{last}"
-
-
-def render_heroes(view: TeamHeroes, viewer_id: int) -> LayoutView:
-    """A player's Heroes card: set your three, and see your team's. Every choice is re-checked by
-    the league, so an old card's clicks are safe."""
-    mine = _hero_list(view.mine) if view.mine else "none yet"
-    drafter = (
-        "You draft heroes for your team and see"
-        if view.drafter_id == viewer_id
-        else f"**{view.drafter_name}** drafts heroes for your team and sees"
-    )
+def render_hero_request(request: HeroRequestDm) -> LayoutView:
+    """The team leader's DM: accept or decline a teammate's Ask to draft heroes."""
+    if not request.pending:
+        return note("That hero draft request has already been answered.")
     lines = [
-        f"### Heroes for {view.team_name}",
-        f"Your three: {mine}",
-        f"-# {drafter} everyone's. Only your team can see these.",
-        "",
-        "**Your team**",
+        "### Hero draft request",
+        f"**{request.requester_name}** asked to draft heroes for **{request.team_name}**.",
+        "Accept and they make every ban and pick. They also get the captain's other duties. "
+        "Decline and you keep the hero draft.",
+        "-# You can change it until the hero draft starts.",
     ]
-    lines += [f"{row.name}: {_hero_list(row.heroes)}" for row in view.set_by]
-    if view.not_set:
-        lines.append(f"Not set yet: {', '.join(view.not_set)}.")
-    if view.as_of is not None:
-        lines.append(f"-# As of {style.relative(view.as_of)}. Refresh to update.")
-    items: list[Any] = [TextDisplay("\n".join(lines))]
-    if view.can_change:
-        current = {rank: hero.champion_id for rank, hero in enumerate(view.mine, 1)}
-        groups = _halves(view.pool)
-        for rank in range(1, WISHES_PER_PLAYER + 1):
-            for half, group in enumerate(groups):
-                options = [
-                    SelectOption(
-                        label=hero.name[:100],
-                        value=str(hero.champion_id),
-                        default=current.get(rank) == hero.champion_id,
-                    )
-                    for hero in group
-                ]
-                placeholder = f"{RANKS[rank - 1]} choice ({_span(group)})"
-                items.append(
-                    ActionRow(
-                        RouteSelect(
-                            "wish_pick",
-                            view.match_id,
-                            f"{rank}.{half}",
-                            options=options,
-                            placeholder=placeholder,
-                        )
-                    )
-                )
-    items.append(
+    return _card(
+        TextDisplay("\n".join(lines)),
         ActionRow(
-            RouteButton("heroes_refresh", view.match_id, label="Refresh"),
-            RouteButton("wish_clear", view.match_id, label="Clear mine", style=ButtonStyle.danger),
-        )
+            RouteButton(
+                "hero_accept",
+                request.match_id,
+                request.request_id,
+                label="Accept",
+                style=ButtonStyle.success,
+            ),
+            RouteButton("hero_decline", request.match_id, request.request_id, label="Decline"),
+        ),
     )
-    return _card(*items)
+
+
+def render_captain_request(request: CaptainRequestDm) -> LayoutView:
+    """The elected captain's DM: accept or decline a captaincy request."""
+    if not request.pending:
+        return note("That captaincy request has already been answered.")
+    return _card(
+        TextDisplay(
+            "### Captaincy request\n"
+            f"**{request.requester_name}** wants to captain **{request.team_name}**.\n"
+            "Accept and they take your team slot for the player draft; you become an ordinary "
+            "player. Decline and you stay captain."
+        ),
+        ActionRow(
+            RouteButton(
+                "captain_accept",
+                request.match_id,
+                request.request_id,
+                label="Accept",
+                style=ButtonStyle.success,
+            ),
+            RouteButton("captain_decline", request.match_id, request.request_id, label="Decline"),
+        ),
+    )
+
+
+def render_preference_request(request: PreferenceRequest) -> LayoutView:
+    """The DM asking one player for a free-form hero preference."""
+    if not request.pending:
+        return note("The hero draft is over, so there's no preference to set.")
+    return _card(
+        TextDisplay(
+            "### Hero preference\n"
+            f"The hero draft has started for **{request.team_name}**. "
+            f"**{request.drafter_name}** is drafting and sees what you send.\n"
+            "Which heroes would you like to play, or have banned? Write anything useful: "
+            "names, roles, or the order you'd pick them."
+        ),
+        ActionRow(
+            RouteButton(
+                "hero_preference_open",
+                request.match_id,
+                label="Set hero preference",
+                style=ButtonStyle.primary,
+            )
+        ),
+    )
+
+
+def render_preference_saved(match_id: int, text: str) -> LayoutView:
+    """The preference DM after its answer: show what was sent, and let them change it."""
+    return _card(
+        TextDisplay(
+            f"### Hero preference sent\n{text}\n-# You can change this until the draft ends."
+        ),
+        ActionRow(
+            RouteButton("hero_preference_open", match_id, label="Change preference"),
+        ),
+    )

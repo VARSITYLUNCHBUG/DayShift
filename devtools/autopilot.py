@@ -25,10 +25,9 @@ from league.domain.draft_plan import build_plan, player_draft_length, team_for_r
 from league.domain.engine import HIDDEN_KING, LIVE, TERMINAL, Status
 from league.models import (
     CaptainVote,
-    Champion,
     Community,
     HeroCaptainRequest,
-    HeroWish,
+    HeroPreference,
     Match,
     MatchParticipant,
     MatchResource,
@@ -397,8 +396,11 @@ def by_service(match: Match, move: Move) -> None:
         chosen = args.get("player_id")
         hero_draft.decide(mid, player, lookup.player(chosen).pk if chosen else None)
     elif action == "wish":
-        for rank, ref in enumerate(args.get("heroes") or [], 1):
-            hero_draft.set_preference(mid, player, rank, lookup.champion(ref).pk)
+        text = args.get("text")
+        if text is None:
+            heroes = args.get("heroes") or ["Haze", "Seven"]
+            text = ", ".join(str(hero) for hero in heroes) if isinstance(heroes, list) else heroes
+        hero_draft.set_preference_text(mid, player, str(text))
     elif action == "lobby_code":
         draft.submit_lobby_code(mid, player, str(args["code"]))
     elif action == "start_match":
@@ -499,9 +501,9 @@ def fingerprint(match_id: int) -> tuple[Any, ...]:
         ResultSubmission.objects.filter(match_id=match_id).count(),
         tuple(HeroCaptainRequest.objects.filter(match_id=match_id).values_list("pk", "status")),
         tuple(
-            HeroWish.objects.filter(match_id=match_id)
-            .order_by("player_id", "rank")
-            .values_list("player_id", "rank", "champion_id")
+            HeroPreference.objects.filter(match_id=match_id)
+            .order_by("player_id")
+            .values_list("player_id", "text", "submitted_at")
         ),
     )
 
@@ -541,17 +543,6 @@ def queue_fingerprint(league: Community) -> tuple[Any, ...]:
         tuple(queued.values_list("player_id", flat=True)),
         tuple(playing.order_by("pk").values_list("player_id", flat=True)),
     )
-
-
-def _wish_half(match: Match, hero: Champion) -> int:
-    """Which of the Heroes card's selects for a rank holds `hero`: the roster is split
-    alphabetically into as few even groups as 25-option selects allow
-    (bot/renderers/heroes.py)."""
-    names = Champion.objects.filter(pk__in=match.champion_pool).values_list("pk", "name")
-    pool = [pk for pk, _name in sorted(names, key=lambda row: row[1].lower())]
-    count = -(-len(pool) // 25)
-    size = -(-len(pool) // max(count, 1))
-    return pool.index(hero.pk) // size
 
 
 class Clicker:
@@ -799,11 +790,9 @@ class Clicker:
             )
             self.act(user, button, "the Hero draft card", after=opened)
         elif action == "wish":
-            opened = self.press(user, self._id("heroes_open"), "the Heroes button")
-            for rank, ref in enumerate(args.get("heroes") or [], 1):
-                hero = lookup.champion(ref)
-                picker = f"dl:v1s:wish_pick:{mid}:{rank}.{_wish_half(match, hero)}"
-                self.act(user, picker, "the Heroes card", values=[str(hero.pk)], after=opened)
+            # Preferences are a DM modal now, so the simulator path uses the same service as
+            # the control panel rather than pressing a board button.
+            by_service(match, move)
         elif action == "lobby_code":
             opened = self.press(user, self._id("code_open"), "the Enter lobby code button")
             self.submit_modal(user, opened, "the lobby code", str(args["code"]))

@@ -229,7 +229,11 @@ def _captain_checkin(state: BoardState, box: Container[Any]) -> None:
         if captain is None:
             continue
         mark = "✅" if captain.player_id in state.checked_in_ids else "⏳"
-        rows.append(f"{mark} 👑 {player_mention(captain.discord_user_id)} ({captain.rating_label})")
+        asked = state.captain_asking.get(team, ())
+        asking = f" · asked to captain: {', '.join(asked)}" if asked else ""
+        rows.append(
+            f"{mark} 👑 {player_mention(captain.discord_user_id)} ({captain.rating_label}){asking}"
+        )
     timeout_text = (
         "When time expires, these captains stay and the draft starts. Missed picks are auto-picked."
         if state.keep_captains_on_timeout
@@ -239,13 +243,14 @@ def _captain_checkin(state: BoardState, box: Container[Any]) -> None:
         TextDisplay(
             "Captains: press **I'm here** to start the player draft. "
             + timeout_text
-            + "\n"
-            + "\n".join(rows)
+            + " Anyone else who wants the captaincy can press **I want to captain**; the "
+            "captain gets a DM to accept or deny." + "\n" + "\n".join(rows)
         )
     )
     box.add_item(
         ActionRow(
-            RouteButton("checkin", state.match_id, label="I'm here", style=ButtonStyle.success)
+            RouteButton("checkin", state.match_id, label="I'm here", style=ButtonStyle.success),
+            RouteButton("want_captain", state.match_id, label="I want to captain"),
         )
     )
 
@@ -257,20 +262,25 @@ def _team_confirm(state: BoardState, box: Container[Any]) -> None:
     box.add_item(Separator())
     rows = []
     for team in state.side_order:
-        captain = _captain_line(state, team)
-        if captain is None:
+        leaders = [
+            line
+            for line in state.players
+            if line.team == team and (line.is_captain or line.is_hero_drafter)
+        ]
+        if not leaders:
             continue
-        mark = "✅" if captain.player_id in state.teams_confirmed_ids else "⏳"
-        side = SIDE_LABELS[state.side_of(team)]
-        rows.append(
-            f"{mark} {style.side_emoji(state.side_of(team))} "
-            f"{player_mention(captain.discord_user_id)} ({side})"
+        marks = " ".join(
+            f"{'✅' if line.player_id in state.teams_confirmed_ids else '⏳'} "
+            f"{player_mention(line.discord_user_id)}"
+            for line in leaders
         )
+        side = SIDE_LABELS[state.side_of(team)]
+        rows.append(f"{style.side_emoji(state.side_of(team))} {marks} ({side})")
     box.add_item(
         TextDisplay(
-            "Captains: check your teams. Swap players below if you need to, then press "
-            "**Teams ready**. The hero draft starts once you both have, or when time's up. "
-            "A swap means confirming again.\n" + "\n".join(rows)
+            "Captains and hero drafters: check your teams. Swap players below if you need to, "
+            "then press **Teams ready**. The hero draft starts once both teams have, or when "
+            "time's up. A swap means confirming again.\n" + "\n".join(rows)
         )
     )
     box.add_item(
@@ -285,7 +295,7 @@ def _team_confirm(state: BoardState, box: Container[Any]) -> None:
 
 def _hero_section(state: BoardState, box: Container[Any]) -> None:
     """From the coinflip until the hero draft starts: who drafts heroes for each team, and who
-    has asked to. The captain answers privately (Hero draft). Nobody's preferences show here."""
+    has asked to. The leader answers privately by DM. Nobody's preference text shows here."""
     if not state.hero_draft or state.is_scrim:
         return
     rows = []
@@ -301,14 +311,14 @@ def _hero_section(state: BoardState, box: Container[Any]) -> None:
         TextDisplay(
             f"{HERO_DRAFTER_EMOJI} **Hero draft**\n"
             + "\n".join(rows)
-            + "\n-# Anyone can ask to ban and pick their team's heroes; the captain picks one "
-            "or keeps it. **Heroes** below sets the three you'd like to play, privately."
+            + "\n-# Ask to draft heroes if you want the job. Your team's leader gets a DM to "
+            "accept or deny. An accepted drafter is a co-captain for the rest of the match."
         )
     )
     box.add_item(
         ActionRow(
             RouteButton("hero_request", state.match_id, label="Ask to draft heroes"),
-            RouteButton("hero_decide", state.match_id, label="Hero draft (captains)"),
+            RouteButton("hero_decide", state.match_id, label="Manage hero drafter"),
         )
     )
 
@@ -638,7 +648,9 @@ def _in_progress(state: BoardState, box: Container[Any], *, compact: bool = Fals
     box.add_item(Separator())
     box.add_item(TextDisplay(_final_draft_summary(state)))
     box.add_item(Separator())
-    box.add_item(TextDisplay("Captains: when the game ends, press the team that won."))
+    box.add_item(
+        TextDisplay("Captains and hero drafters: when the game ends, press the team that won.")
+    )
     box.add_item(
         ActionRow(
             *start,
@@ -662,32 +674,36 @@ def _in_progress(state: BoardState, box: Container[Any], *, compact: bool = Fals
 
 
 def _early_leave(state: BoardState, box: Container[Any]) -> None:
-    """Someone left in the first minutes: report it, or answer a report."""
+    """Someone abandoned the match: report it, answer it, or wait for staff."""
     if state.early_leave_name:
         box.add_item(Separator())
-        box.add_item(
-            TextDisplay(
-                f"**{state.early_leave_by}** says **{state.early_leave_name}** left in the first "
-                f"{state.early_leave_minutes} minutes. The other captain: agree to void the "
-                "match with no rating change, or disagree and staff decide."
+        if state.early_leave_status == "pending":
+            text = (
+                f"**{state.early_leave_by}** says **{state.early_leave_name}** abandoned the "
+                "match. The other captain: agree or disagree. Staff make the final decision."
             )
-        )
-        box.add_item(
-            ActionRow(
-                RouteButton(
-                    "early_yes", state.match_id, label="Agree: void", style=ButtonStyle.danger
-                ),
+            buttons = ActionRow(
+                RouteButton("early_yes", state.match_id, label="Agree"),
                 RouteButton("early_no", state.match_id, label="Disagree"),
             )
-        )
+        else:
+            outcome = {
+                "agreed": "The other captain agrees.",
+                "rejected": "The other captain disagrees.",
+                "expired": "The other captain didn't answer.",
+            }.get(state.early_leave_status, "")
+            text = (
+                f"**{state.early_leave_by}** says **{state.early_leave_name}** abandoned the "
+                f"match. {outcome} Staff have the final decision."
+            ).strip()
+            buttons = None
+        box.add_item(TextDisplay(text))
+        if buttons is not None:
+            box.add_item(buttons)
     elif state.early_leave_open:
         box.add_item(
             ActionRow(
-                RouteButton(
-                    "early_open",
-                    state.match_id,
-                    label=f"Someone left in the first {state.early_leave_minutes} min",
-                )
+                RouteButton("early_open", state.match_id, label="Someone abandoned"),
             )
         )
 
@@ -987,9 +1003,6 @@ def _board_view(state: BoardState, *, compact: bool) -> LayoutView | None:
         footer.append(RouteButton("sub_open", state.match_id, label="Request a sub"))
     if state.can_swap and state.swap is None and not state.on_hold:
         footer.append(RouteButton("swap_open", state.match_id, label="Swap players"))
-    if state.hero_draft and not state.is_scrim:
-        # One button that never changes through the hero draft, so the grid never moves for it.
-        footer.append(RouteButton("heroes_open", state.match_id, label="Heroes"))
     if footer:
         box.add_item(ActionRow(*footer))
     view = LayoutView(timeout=None)

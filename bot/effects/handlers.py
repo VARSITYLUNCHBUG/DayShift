@@ -136,27 +136,21 @@ def _reload(match_id: int) -> Match:
 async def _notice(
     env: Env, text: str, *, user_ids: Iterable[int] = (), role_ids: Iterable[int] = ()
 ) -> int:
-    """Post a message about the flow. It stays until the match moves on.
+    """Post a message about the flow. It stays until the match moves on, with the board below it.
 
-    The board isn't moved below it at once: a notice or two under the board leaves it in view, so
-    it's edited where it is, and the notice counts towards a move as chat does
-    (`effects.record_notice`). A move is its own effect anyway, so a failed one can't retry this
-    and ping people twice.
+    The board moves in its own effect, so a failed move can't retry this and ping people twice.
     """
     message_id = await env.gateway.send_text(
         await _text_channel(env), text, user_ids=user_ids, role_ids=role_ids
     )
     await db(effects.record_notice, env.match_id, message_id)
+    await db(_request_board, env.match_id)
     return message_id
 
 
 READY_PING_TEXT = (
     "your lobby is ready. Press **Ready** on the board below, and wait in the Waiting Room."
 )
-
-
-def _slowmode(community_id: int) -> int:
-    return runtime.of(community_id).match_chat_slowmode_seconds
 
 
 def _open_voice(community_id: int) -> bool:
@@ -194,7 +188,6 @@ async def create_lobby(env: Env) -> None:
             members,
             await db(_match_staff_roles, community.pk),
             viewer_role_ids=_viewer_roles(env),
-            slowmode_seconds=await db(_slowmode, community.pk),
         )
         await db(effects.record_resource, env.match_id, ResourceKind.TEXT, text_id)
     # No lobby voice of its own: the Waiting Room is the lobby until teams have their channels.
@@ -454,14 +447,11 @@ async def _render_board(
     if channel_id is None or state is None:
         raise Skip("Lobby channel isn't up yet; creating it renders the board.")
     resources = live
-    messages = _match_flow(resources, channel_id)
-    if bottom is None and messages.board_id is not None:
-        bottom = await _board_in_view(env, messages)
     try:
         reposted = await flow.render(
             env.gateway,
             _MatchFlowStore(env.match_id),
-            messages,
+            _match_flow(resources, channel_id),
             render_board(state),
             render_pickers(state),
             log_extra={"match": env.match_id},
@@ -476,16 +466,6 @@ async def _render_board(
         await db(effects.cancel_board_moves, env.match_id)  # Chat now starts counting afresh.
 
 
-async def _board_in_view(env: Env, messages: flow.FlowMessages) -> bool:
-    """The board is last in its channel, or only a notice or two of ours came after it."""
-    if await flow.at_bottom(env.gateway, messages):
-        return True
-    if messages.last_id is None:
-        return False
-    below = await db(effects.notices_below_board, env.match_id, messages.last_id)
-    return bool(below) and await env.gateway.latest_message_id(messages.channel_id) in below
-
-
 @effect("render_board")
 async def render_board_effect(env: Env) -> None:
     await _render_board(env)
@@ -498,13 +478,13 @@ async def move_board(env: Env) -> None:
     if channel_id is None or ResourceKind.BOARD_MESSAGE not in resources:
         raise Skip("The channel has closed.")
     try:
-        in_view = await _board_in_view(env, _match_flow(resources, channel_id))
+        bottom = await flow.at_bottom(env.gateway, _match_flow(resources, channel_id))
     except ChannelGone:
         if await db(scrims.is_host_channel, channel_id):
             await db(scrims.close_gone, env.match_id)
         raise
-    if in_view:
-        raise Skip("The board is already last, or only a notice or two of ours is below it.")
+    if bottom:
+        raise Skip("The board is already last.")
     await _render_board(env, resources, channel_id, bottom=False)  # Checked just now.
 
 
@@ -706,17 +686,78 @@ async def cutover_fetch(env: Env) -> None:
 
 @effect("hero_digest")
 async def hero_digest(env: Env) -> None:
-    """A team's hero preferences, privately, to whoever drafts its heroes. Read when it's sent,
-    so a burst of changes is one DM with the latest. Closed DMs drop it: the board's Heroes
-    button shows the same."""
+    """A team's free-form hero preferences, privately, to whoever drafts its heroes. Read when
+    it's sent, so a burst of changes is one DM with the latest."""
     from league.services import hero_draft
 
     note = await db(hero_draft.digest, env.match_id, str(env.effect.payload["team"]))
     if note is None:
-        raise Skip("Nobody on the team has set heroes, or the hero draft is over.")
+        raise Skip("Nobody on the team has sent a preference, or the hero draft is over.")
     view = render_text_dm(env.match_id, note.heading, note.text)
     if not await env.gateway.send_dm(note.discord_user_id, view):
         raise Skip("DMs are closed.")
+
+
+@effect("hero_request_dm")
+async def hero_request_dm(env: Env) -> None:
+    """A teammate's Ask to draft heroes, sent to the team's current leader."""
+    from bot.renderers.heroes import render_hero_request
+    from league.services import hero_draft
+
+    info = await db(hero_draft.request_dm, int(env.effect.payload["request_id"]))
+    if not info.pending:
+        raise Skip("The hero draft request has already been answered.")
+    view = render_hero_request(info)
+    message_id = await env.gateway.send_dm(info.recipient_user_id, view)
+    if message_id is None:
+        raise Skip("DMs are closed.")
+    await db(hero_draft.record_request_dm, info.request_id, message_id)
+
+
+@effect("captain_request_dm")
+async def captain_request_dm(env: Env) -> None:
+    """A player's captaincy request, sent to the elected captain."""
+    from bot.renderers.heroes import render_captain_request
+    from league.services import captain_requests
+
+    info = await db(captain_requests.request_dm, int(env.effect.payload["request_id"]))
+    if not info.pending:
+        raise Skip("The captaincy request has already been answered.")
+    view = render_captain_request(info)
+    message_id = await env.gateway.send_dm(info.recipient_user_id, view)
+    if message_id is None:
+        await db(captain_requests.fail_dm, info.request_id)
+        raise Skip("DMs are closed.")
+    await db(captain_requests.record_request_dm, info.request_id, message_id)
+
+
+@effect("hero_preference_request")
+async def hero_preference_request(env: Env) -> None:
+    """Ask one player for a free-form hero preference, privately."""
+    from bot.renderers.heroes import render_preference_request
+    from league.services import hero_draft
+
+    info = await db(hero_draft.preference_request, int(env.effect.payload["preference_id"]))
+    if not info.pending:
+        raise Skip("The hero preference request is no longer open.")
+    view = render_preference_request(info)
+    user_id = await db(_preference_user_id, info.preference_id)
+    if user_id is None:
+        raise Skip("The player is no longer in this match.")
+    message_id = await env.gateway.send_dm(user_id, view)
+    if message_id is None:
+        raise Skip("DMs are closed.")
+    await db(hero_draft.record_preference_dm, info.preference_id, message_id)
+
+
+def _preference_user_id(preference_id: int) -> int | None:
+    from league.models import HeroPreference
+
+    return (
+        HeroPreference.objects.filter(pk=preference_id)
+        .values_list("player__discord_user_id", flat=True)
+        .first()
+    )
 
 
 @effect("dm_player")

@@ -385,9 +385,9 @@ optional):
 | `ban` | `champion` | `draft.choose_champion` |
 | `coinflip` | `choice`: `hidden_king` or `archmother` | `draft.choose_coinflip` |
 | `teams_ready` | | `draft.confirm_teams` (a captain's **Teams ready**) |
-| `hero_request` | | `hero_draft.request` (a teammate's **Ask to draft heroes**, with Hero draft captains on) |
-| `hero_decide` | `player_id`: who drafts heroes (default: nobody, the captain keeps it) | `hero_draft.decide` (the captain's **Hero draft** card) |
-| `wish` | `heroes`: up to three champions, best first | `hero_draft.set_preference` for each (the **Heroes** card) |
+| `hero_request` | | `hero_draft.request` (a teammate's **Ask to draft heroes**, with Hero draft captains on; the leader answers by DM) |
+| `hero_decide` | `player_id`: who drafts heroes (default: nobody, the captain keeps it) | `hero_draft.decide` (the leader's **Manage hero drafter** card) |
+| `wish` | `text`: the free-form hero preference | `hero_draft.set_preference_text` (the preference DM) |
 | `swap` | `give`, `take`: player refs (default: the captain's first non-captain, and the other team's) | `swaps.propose` (default actor: captain A) |
 | `accept_swap`, `decline_swap` | `swap_id` (default: the pending one) | `swaps.answer` (default actor: the other captain) |
 | `api_lobby` | `create` (default: as `PUT lobbies` says) | `draft.accept_api_lobby` / `draft.api_lobby_failed` (nobody in the match: deadlock-api) |

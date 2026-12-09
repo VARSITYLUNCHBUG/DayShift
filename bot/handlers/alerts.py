@@ -1,5 +1,5 @@
 """Staff alert buttons. A dispute's ruling buttons are the match's own (bot/handlers/results.py);
-this is Dismiss, for anything else once it's dealt with, and an early leave's Void."""
+this is Dismiss, for anything else once it's dealt with, and an abandonment's Cancel match."""
 
 from __future__ import annotations
 
